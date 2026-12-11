@@ -6,13 +6,13 @@ setlocal EnableDelayedExpansion
 :: Usage: Download and run this script, or run from project directory
 
 :: Configuration
-set "REPO_URL=https://github.com/WEIFENG2333/VideoCaptioner.git"
+set "REPO_URL=https://github.com/willissonlimpo-hub/SoftwarePorject.git"
 if not defined VIDEOCAPTIONER_HOME set "INSTALL_DIR=%USERPROFILE%\VideoCaptioner"
 if defined VIDEOCAPTIONER_HOME set "INSTALL_DIR=%VIDEOCAPTIONER_HOME%"
 
 echo.
 echo ==================================
-echo   VideoCaptioner Installer
+echo   智幕 Installer
 echo ==================================
 echo.
 
@@ -145,7 +145,7 @@ if exist "%INSTALL_DIR%\.git" (
     exit /b 0
 )
 
-echo [INFO] Cloning VideoCaptioner to %INSTALL_DIR%...
+echo [INFO] Cloning 智幕 to %INSTALL_DIR%...
 git clone --depth 1 "%REPO_URL%" "%INSTALL_DIR%"
 if !errorlevel! neq 0 (
     echo [ERROR] Failed to clone repository
@@ -168,7 +168,7 @@ exit /b 0
 
 :run_app
 echo.
-echo [INFO] Starting VideoCaptioner...
+echo [INFO] Starting 智幕...
 echo.
 uv run videocaptioner
 if !errorlevel! neq 0 (

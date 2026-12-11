@@ -1,11 +1,11 @@
 #!/bin/bash
 # VideoCaptioner Installer & Launcher for macOS/Linux
-# Usage: curl -fsSL https://raw.githubusercontent.com/WEIFENG2333/VideoCaptioner/main/scripts/run.sh | bash
+# Usage: curl -fsSL https://raw.githubusercontent.com/willissonlimpo-hub/SoftwarePorject/coursework/scripts/run.sh | bash
 
 set -e
 
 # Configuration
-REPO_URL="https://github.com/WEIFENG2333/VideoCaptioner.git"
+REPO_URL="https://github.com/willissonlimpo-hub/SoftwarePorject.git"
 INSTALL_DIR="${VIDEOCAPTIONER_HOME:-$HOME/VideoCaptioner}"
 
 # Colors for output
@@ -170,7 +170,7 @@ setup_repository() {
             git pull --ff-only 2>/dev/null || print_warning "Could not update (local changes?)"
         fi
     else
-        print_info "Cloning VideoCaptioner to $INSTALL_DIR..."
+        print_info "Cloning 智幕 to $INSTALL_DIR..."
         git clone --depth 1 "$REPO_URL" "$INSTALL_DIR"
         cd "$INSTALL_DIR"
         print_success "Repository cloned successfully"
@@ -186,7 +186,7 @@ install_dependencies() {
 
 # Run the application
 run_app() {
-    print_info "Starting VideoCaptioner..."
+    print_info "Starting 智幕..."
     echo ""
     cd "$INSTALL_DIR"
     uv run videocaptioner
@@ -196,7 +196,7 @@ run_app() {
 main() {
     echo ""
     echo "=================================="
-    echo "  VideoCaptioner Installer"
+    echo "  智幕 Installer"
     echo "=================================="
     echo ""
 
