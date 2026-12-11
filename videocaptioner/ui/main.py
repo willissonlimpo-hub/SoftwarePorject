@@ -11,7 +11,7 @@ def main():
     from PyQt5.QtCore import Qt, QTranslator
     from PyQt5.QtWidgets import QApplication
 
-    from videocaptioner.config import TRANSLATIONS_PATH
+    from videocaptioner.config import APP_DISPLAY_NAME, TRANSLATIONS_PATH
     from videocaptioner.core.utils.cache import disable_cache, enable_cache
     from videocaptioner.core.utils.logger import setup_logger
 
@@ -58,6 +58,7 @@ def main():
     QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps, True)  # type: ignore
 
     app = QApplication(sys.argv)
+    app.setApplicationDisplayName(APP_DISPLAY_NAME)
     app.setAttribute(Qt.AA_DontCreateNativeWidgetSiblings, True)  # type: ignore
 
     # i18n

@@ -18,7 +18,7 @@ from qfluentwidgets.multimedia.media_play_bar import (
     MediaPlayBarButton,
 )
 
-from videocaptioner.config import RESOURCE_PATH
+from videocaptioner.config import APP_DISPLAY_NAME, RESOURCE_PATH
 from videocaptioner.ui.common.signal_bus import signalBus
 
 
@@ -480,7 +480,7 @@ class MyVideoWidget(QWidget):
 
         # 设置初始窗口大小
         self.resize(800, 600)
-        self.setWindowTitle("VideoCaptioner")
+        self.setWindowTitle(APP_DISPLAY_NAME)
         self.setWindowIcon(QIcon(str(RESOURCE_PATH / "assets" / "logo.png")))
 
         # 创建一个专门用于视频输出的 widget

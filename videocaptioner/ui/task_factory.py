@@ -2,7 +2,7 @@ import datetime
 from pathlib import Path
 from typing import Optional
 
-from videocaptioner.config import MODEL_PATH
+from videocaptioner.config import APP_DISPLAY_NAME, MODEL_PATH
 from videocaptioner.core.entities import (
     LANGUAGES,
     FullProcessTask,
@@ -214,7 +214,7 @@ class TaskFactory:
     ) -> SynthesisTask:
         """创建视频合成任务"""
         output_path = str(
-            Path(video_path).parent / f"【卡卡】{Path(video_path).stem}.mp4"
+            Path(video_path).parent / f"【{APP_DISPLAY_NAME}】{Path(video_path).stem}.mp4"
         )
 
         # 只有启用样式时才传入样式配置

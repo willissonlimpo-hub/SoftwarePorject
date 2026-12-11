@@ -10,14 +10,8 @@ try:
     VERSION = _raw_version.split(".dev")[0]
 except Exception:
     VERSION = "0.0.0-dev"
-YEAR = 2026
 APP_NAME = "VideoCaptioner"
-AUTHOR = "Weifeng"
-
-HELP_URL = "https://github.com/WEIFENG2333/VideoCaptioner"
-GITHUB_REPO_URL = "https://github.com/WEIFENG2333/VideoCaptioner"
-RELEASE_URL = "https://github.com/WEIFENG2333/VideoCaptioner/releases/latest"
-FEEDBACK_URL = "https://github.com/WEIFENG2333/VideoCaptioner/issues"
+APP_DISPLAY_NAME = "智幕"
 
 # Detect whether running from source tree or pip-installed
 _PACKAGE_DIR = Path(__file__).parent
