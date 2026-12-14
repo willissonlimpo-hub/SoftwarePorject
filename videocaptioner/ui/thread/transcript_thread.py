@@ -7,6 +7,7 @@ from PyQt5.QtCore import QThread, pyqtSignal
 from videocaptioner.core.asr import transcribe
 from videocaptioner.core.asr.asr_data import ASRData
 from videocaptioner.core.entities import TranscribeTask
+from videocaptioner.core.llm.request_logger import measure_operation
 from videocaptioner.core.utils.logger import setup_logger
 from videocaptioner.core.utils.video_utils import video2audio
 from videocaptioner.ui.common.file_paths import transcription_outputs
@@ -24,22 +25,30 @@ class TranscriptThread(QThread):
         self.task = task
 
     def run(self):
-        try:
-            self.task.started_at = datetime.datetime.now()
-            logger.info(f"\n{self.task.transcribe_config.print_config()}")
+        with measure_operation("transcribe", task_id=self.task.task_id,
+                               file_name=Path(self.task.file_path or "").name,
+                               output_path=self.task.output_path, token_applicable=False) as operation:
+            try:
+                self.task.started_at = datetime.datetime.now()
+                logger.info(f"\n{self.task.transcribe_config.print_config()}")
 
-            self._validate_task()
+                self._validate_task()
 
-            # 检查是否已下载字幕文件
-            if self._check_downloaded_subtitle():
-                return
+                # 检查是否已下载字幕文件
+                if self._check_downloaded_subtitle():
+                    operation["outcome"] = "skipped"
+                    operation["note"] = "复用已下载字幕"
+                    operation["output_path"] = self.task.output_path
+                    return
 
-            self._perform_transcription()
+                self._perform_transcription()
+                operation["output_path"] = self.task.output_path
 
-        except Exception as e:
-            logger.exception("转录过程中发生错误: %s", str(e))
-            self.error.emit(str(e))
-            self.progress.emit(100, self.tr("转录失败"))
+            except Exception as e:
+                operation["error"] = str(e)
+                logger.exception("转录过程中发生错误: %s", str(e))
+                self.error.emit(str(e))
+                self.progress.emit(100, self.tr("转录失败"))
 
     def _validate_task(self):
         """验证任务配置"""

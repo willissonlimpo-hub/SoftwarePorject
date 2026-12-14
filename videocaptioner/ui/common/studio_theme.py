@@ -424,76 +424,87 @@ def _paint_primary_toggle_content(button, painter):
         painter.drawText(label_rect, alignment, text)
 
 
-class GlassButtonFilter(QObject):
-    """Give frosted buttons a raised face and a soft, state-aware shadow."""
+def animate_control_hover(widget, hovered):
+    """Interruptible 140 ms mouse feedback; keyboard focus stays immediate."""
+    animation = getattr(widget, "_studio_hover_animation", None)
+    if animation is None:
+        animation = QVariantAnimation(widget)
+        animation.setDuration(140)
+        animation.setEasingCurve(QEasingCurve.OutCubic)
+        def update(value):
+            widget.setProperty("studioHover", value)
+            widget.update()
+        animation.valueChanged.connect(update)
+        widget._studio_hover_animation = animation
+    animation.stop()
+    animation.setStartValue(float(widget.property("studioHover") or 0))
+    animation.setEndValue(1.0 if hovered and widget.isEnabled() else 0.0)
+    animation.start()
 
+
+def paint_control_surface(widget, painter, *, primary=False, selected=False, pressed=False):
+    """Shared frosted gradient, quiet edge light and visible focus ring."""
+    dark = isDarkTheme()
+    enabled = widget.isEnabled()
+    hover = float(widget.property("studioHover") or 0) if enabled else 0
+    primary = primary and enabled
+    selected = selected and enabled
+    radius = 14 if widget.property("studioNav") else 11
+    painter.setRenderHint(QPainter.Antialiasing)
+    painter.save()
+    if not enabled:
+        painter.setOpacity(.55)
+    paint_glass(widget, painter, radius,
+                tint=QColor(24, 25, 30, 115) if dark else QColor(255, 255, 255, 65), draw_edge=False)
+    rect = QRectF(widget.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
+    face = QLinearGradient(rect.topLeft(), rect.bottomRight())
+    if primary:
+        face.setColorAt(0, QColor("#526fe5" if not pressed else "#3c58c8"))
+        face.setColorAt(.55, QColor("#5263d8" if not pressed else "#4353ba"))
+        face.setColorAt(1, QColor("#7660d0" if not pressed else "#624eaf"))
+    elif selected or pressed:
+        face.setColorAt(0, QColor(95, 129, 238, 72 if dark else 42))
+        face.setColorAt(1, QColor(145, 109, 213, 50 if dark else 24))
+    else:
+        face.setColorAt(0, QColor(255, 255, 255, int((20 if dark else 64) + hover * 16)))
+        face.setColorAt(1, QColor(111, 130, 213, int((10 if dark else 12) + hover * 12)))
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(face)
+    painter.drawRoundedRect(rect, radius, radius)
+    if hover > .01:
+        glow = QColor(139, 159, 250, int(24 * hover))
+        painter.setBrush(Qt.NoBrush)
+        painter.setPen(QPen(glow, 3))
+        painter.drawRoundedRect(rect.adjusted(.3, .3, -.3, -.3), radius, radius)
+    edge = QLinearGradient(rect.topLeft(), rect.bottomRight())
+    edge.setColorAt(0, QColor(255, 255, 255, 100 if dark else 215))
+    edge.setColorAt(.45, QColor(165, 183, 245, int(45 + hover * 100)))
+    edge.setColorAt(1, QColor(115, 106, 191, 75 if selected else 42))
+    painter.setPen(QPen(edge, 1))
+    painter.setBrush(Qt.NoBrush)
+    painter.drawRoundedRect(rect, radius, radius)
+    if selected:
+        border = QColor(colors()["accent"])
+        border.setAlpha(150 if dark else 100)
+        painter.setPen(QPen(border, 1))
+        painter.drawRoundedRect(rect, radius, radius)
+    if widget.hasFocus() and enabled:
+        painter.setPen(QPen(QColor(colors()["focus"]), 1.6))
+        painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), radius - 1, radius - 1)
+    painter.restore()
+
+
+class GlassButtonFilter(QObject):
     def eventFilter(self, obj, event):
-        if event.type() in (
-            QEvent.Enter, QEvent.Leave, QEvent.FocusIn, QEvent.FocusOut,
-            QEvent.MouseButtonPress, QEvent.MouseButtonRelease, QEvent.EnabledChange,
-        ):
+        if event.type() in (QEvent.Enter, QEvent.Leave):
+            animate_control_hover(obj, event.type() == QEvent.Enter)
+        if event.type() in (QEvent.FocusIn, QEvent.FocusOut, QEvent.MouseButtonPress,
+                            QEvent.MouseButtonRelease, QEvent.EnabledChange):
             obj.update()
         if event.type() == QEvent.Paint:
-            dark = isDarkTheme()
-            enabled = obj.isEnabled()
-            pressed = obj.isDown() and enabled
-            hovered = obj.underMouse() and enabled
-            primary = isinstance(obj, PrimaryPushButton) and enabled
-            selected = obj.isChecked() and enabled
-            accent_checked = False
-            shadow = obj.graphicsEffect()
-            if isinstance(shadow, QGraphicsDropShadowEffect):
-                blur = 6 if pressed else 12 if primary else 8
-                offset = 1 if pressed else 2 if primary else 1
-                opacity = (36 if dark else 16) if primary else (20 if dark else 10)
-                if not enabled:
-                    opacity = 5
-                if shadow.blurRadius() != blur:
-                    shadow.setBlurRadius(blur)
-                if shadow.offset().y() != offset:
-                    shadow.setOffset(0, offset)
-                color = QColor(12, 18, 30, opacity)
-                if shadow.color() != color:
-                    shadow.setColor(color)
             painter = QPainter(obj)
-            radius = 14 if obj.property("studioNav") else 12
-            # One light veil lets the aligned, blurred backdrop colour pass through.
-            veil = QColor(24, 25, 27, 110) if dark else QColor(255, 255, 255, 60)
-            paint_glass(obj, painter, radius, tint=veil, draw_edge=False)
-            rect = QRectF(obj.rect()).adjusted(1, 1, -1, -1)
-            face = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-            if primary or accent_checked:
-                face.setColorAt(0, QColor(colors()["accentHover" if pressed else "accent"]))
-                face.setColorAt(1, QColor(colors()["accentHover"]))
-            elif selected or pressed:
-                tint = QColor(colors()["accent"])
-                tint.setAlpha(64 if dark else 42)
-                face.setColorAt(0, tint)
-                tint.setAlpha(40 if dark else 28)
-                face.setColorAt(1, tint)
-            elif dark:
-                face.setColorAt(0, QColor(255, 255, 255, 24 if hovered else 16))
-                face.setColorAt(1, QColor(255, 255, 255, 9 if hovered else 3))
-            else:
-                face.setColorAt(0, QColor(255, 255, 255, 70 if hovered else 45))
-                face.setColorAt(1, QColor(255, 255, 255, 26 if hovered else 12))
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(face)
-            painter.drawRoundedRect(rect, radius, radius)
-            edge = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-            edge.setColorAt(0, QColor(255, 255, 255, 44 if dark else 180))
-            edge.setColorAt(.45, QColor(255, 255, 255, 18 if dark else 72))
-            edge.setColorAt(1, QColor(100, 116, 139, 38 if dark else 32))
-            painter.setPen(QPen(edge, 1))
-            painter.setBrush(Qt.NoBrush)
-            painter.drawRoundedRect(rect, radius, radius)
-            if obj.hasFocus():
-                painter.setPen(QPen(QColor(colors()["focus"]), 1.5))
-                painter.drawRoundedRect(rect, radius, radius)
-            if accent_checked:
-                _paint_primary_toggle_content(obj, painter)
-                painter.end()
-                return True
+            paint_control_surface(obj, painter, primary=isinstance(obj, PrimaryPushButton),
+                                  selected=obj.isChecked(), pressed=obj.isDown())
             painter.end()
         return super().eventFilter(obj, event)
 
@@ -719,7 +730,7 @@ def polish_controls(root):
         elif isinstance(button, (PushButton, TransparentDropDownPushButton)):
             compact = button.property("controlSize") == "compact"
             button.setProperty("controlSize", "compact" if compact else "tool")
-            button.setFixedHeight(34 if compact else 36)
+            button.setFixedHeight(34 if compact else 40)
             button.setIconSize(QSize(16, 16))
         if button.property("workflowTab"):
             continue

@@ -57,6 +57,7 @@ class VideoSynthesisInterface(QWidget):
         options.setContentsMargins(20, 16, 20, 16)
         options.setSpacing(16)
         row = QHBoxLayout()
+        row.setSpacing(12)
         self.output_mode = ConfigCombo(cfg.need_video, [('字幕视频', True), ('仅字幕文件', False)], self)
         self.subtitle_mode = ComboBox(self)
         self.subtitle_mode.addItems(['可关闭字幕', '压制字幕 · ASS', '压制字幕 · 圆角背景'])
@@ -74,6 +75,7 @@ class VideoSynthesisInterface(QWidget):
         self.locations = FileLocationPanel(self)
         self.main_layout.addWidget(self.locations)
         footer = QHBoxLayout()
+        footer.setSpacing(12)
         self.status_label = label('选择视频和字幕', 'caption')
         self.progress_bar = ProgressBar(self)
         self.progress_bar.hide()
@@ -94,6 +96,7 @@ class VideoSynthesisInterface(QWidget):
 
     def _source_row(self, layout, title, callback):
         row = QHBoxLayout()
+        row.setSpacing(12)
         caption = label(title, 'caption')
         caption.setFixedWidth(32)
         row.addWidget(caption)

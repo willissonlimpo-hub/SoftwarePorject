@@ -18,7 +18,7 @@ from tenacity import (
 from videocaptioner.core.utils.cache import get_llm_cache, memoize
 from videocaptioner.core.utils.logger import setup_logger
 
-from .request_logger import create_logging_http_client, log_llm_response
+from .request_logger import create_logging_http_client
 
 _global_client: Optional[OpenAI] = None
 _client_lock = threading.Lock()
@@ -101,9 +101,6 @@ def _call_llm_api(
         temperature=temperature,
         **kwargs,
     )
-
-    # 记录响应内容
-    log_llm_response(response)
 
     return response
 
