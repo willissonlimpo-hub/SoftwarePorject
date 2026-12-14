@@ -239,8 +239,6 @@ class SubtitleInterface(QWidget):
         self.layout_button.setText(
             cfg.subtitle_layout.value.value
         )  # Get enum's string value
-        self.translate_button.setChecked(cfg.need_translate.value)
-        self.optimize_button.setChecked(cfg.need_optimize.value)
         self.target_language_button.setText(cfg.target_language.value.value)
         self.target_language_button.setEnabled(cfg.need_translate.value)
 
@@ -425,12 +423,6 @@ class SubtitleInterface(QWidget):
     def _setup_signals(self) -> None:
         signalBus.subtitle_layout_changed.connect(self.on_subtitle_layout_changed)
         signalBus.target_language_changed.connect(self.on_target_language_changed)
-        signalBus.subtitle_optimization_changed.connect(
-            self.on_subtitle_optimization_changed
-        )
-        signalBus.subtitle_translation_changed.connect(
-            self.on_subtitle_translation_changed
-        )
         # self.subtitle_setting_button.clicked.connect(self.show_subtitle_settings)
         # self.video_player_button.clicked.connect(self.show_video_player)
 
@@ -466,7 +458,17 @@ class SubtitleInterface(QWidget):
         if not self.task:
             return
         original_subtitle_save_path = Path(str(self.task.subtitle_path))
-        asr_data = ASRData.from_subtitle_file(str(original_subtitle_save_path))
+        self._populate_subtitle_model(str(original_subtitle_save_path))
+        self.status_label.setText(self.tr("已加载文件"))
+
+    def _populate_subtitle_model(self, file_path: str) -> None:
+        """读取字幕文件并填入表格模型
+
+        外部字幕文件没有布局元数据时统一按“原文在上”解析；不传入当前 GUI
+        布局设置，避免导入时原文/译文列颠倒。带布局标记的 ASS 由
+        ASRData.from_subtitle_file() 按标记解析。
+        """
+        asr_data = ASRData.from_subtitle_file(file_path)
         self.model._data = asr_data.to_json()
         self.model.layoutChanged.emit()
         self._update_actions()
@@ -989,18 +991,8 @@ class SubtitleInterface(QWidget):
                 cfg.set(cfg.target_language, value)
                 break
 
-    def on_subtitle_optimization_changed(self, checked: bool) -> None:
-        """处理字幕优化开关变更"""
-        cfg.set(cfg.need_optimize, checked)
-        self.optimize_button.setChecked(checked)
-
     def on_subtitle_translation_changed(self, checked: bool) -> None:
         """处理字幕翻译开关变更"""
-        cfg.set(cfg.need_translate, checked)
-
-        # 同步开关状态
-        self.translate_button.setChecked(checked)
-
         # 翻译关闭时，禁用目标语言选择
         self.target_language_button.setEnabled(checked)
 

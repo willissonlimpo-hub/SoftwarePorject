@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QColor
@@ -45,6 +46,7 @@ from videocaptioner.ui.common.file_paths import (
 )
 from videocaptioner.ui.common.studio_theme import EmptyTableState, colors, studio_font
 from videocaptioner.ui.components.file_location_panel import FileLocationPanel
+from videocaptioner.ui.components.OverwriteConfirmDialog import confirm_overwrite
 from videocaptioner.ui.task_factory import TaskFactory
 from videocaptioner.ui.thread.batch_process_thread import (
     BatchProcessThread,
@@ -449,12 +451,30 @@ class BatchProcessInterface(QWidget):
 
         self.update_controls()
 
+    @staticmethod
+    def _collect_output_conflicts(file_paths, task_type):
+        if task_type != BatchTaskType.FULL_PROCESS or not cfg.need_video.value:
+            return []
+        paths = dict.fromkeys(TaskFactory.get_synthesis_output_path(source) for source in file_paths)
+        return [Path(value) for value in paths if Path(value).exists()]
+
     def start_all_tasks(self):
         waiting = [self.task_table.item(row, 0).toolTip() for row in range(self.task_table.rowCount()) if self.task_table.item(row, 2).text() == str(BatchTaskStatus.WAITING)]
+        task_type = BatchTaskType(self.task_type_combo.currentText())
+        conflicts = self._collect_output_conflicts(waiting, task_type)
+        if conflicts and not confirm_overwrite(self, conflicts):
+            return
         for source in waiting:
-            self.start_task(source)
+            self._enqueue_task(source, task_type, bool(conflicts))
 
     def start_task(self, file_path):
+        task_type = BatchTaskType(self.task_type_combo.currentText())
+        conflicts = self._collect_output_conflicts([file_path], task_type)
+        if conflicts and not confirm_overwrite(self, conflicts):
+            return
+        self._enqueue_task(file_path, task_type, bool(conflicts))
+
+    def _enqueue_task(self, file_path, task_type, overwrite_existing=False):
         for row in range(self.task_table.rowCount()):
             if self.task_table.item(row, 0).toolTip() != file_path:
                 continue
@@ -463,7 +483,7 @@ class BatchProcessInterface(QWidget):
                 return
             status.setText('排队中')
             self.update_controls()
-            self.batch_thread.add_task(BatchTask(file_path, BatchTaskType(self.task_type_combo.currentText())))
+            self.batch_thread.add_task(BatchTask(file_path, task_type, overwrite_existing=overwrite_existing))
             return
 
     def remove_task(self, file_path):

@@ -18,9 +18,14 @@ class VideoSynthesisThread(QThread):
     progress = pyqtSignal(int, str)
     error = pyqtSignal(str)
 
-    def __init__(self, task: SynthesisTask):
+    def __init__(
+        self,
+        task: SynthesisTask,
+        overwrite_existing: bool = False,
+    ):
         super().__init__()
         self.task = task
+        self.overwrite_existing = overwrite_existing
         logger.debug(f"初始化 VideoSynthesisThread，任务: {self.task}")
 
     def run(self):
@@ -54,6 +59,8 @@ class VideoSynthesisThread(QThread):
                 if not output_path:
                     raise ValueError(self.tr("输出路径为空"))
 
+                if not self.overwrite_existing and Path(output_path).exists():
+                    raise FileExistsError(self.tr("输出文件已存在: {}").format(output_path))
                 Path(output_path).parent.mkdir(parents=True, exist_ok=True)
                 video_quality = config.video_quality
                 crf = video_quality.get_crf()

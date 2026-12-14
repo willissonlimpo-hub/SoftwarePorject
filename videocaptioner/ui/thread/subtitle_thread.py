@@ -1,6 +1,6 @@
 import os
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 from PyQt5.QtCore import QThread, pyqtSignal
 
@@ -71,9 +71,10 @@ class SubtitleThread(QThread):
     update_all = pyqtSignal(dict)
     error = pyqtSignal(str)
 
-    def __init__(self, task: SubtitleTask):
+    def __init__(self, task: SubtitleTask, initial_data: Optional[dict] = None):
         super().__init__()
         self.task: SubtitleTask = task
+        self.initial_data = initial_data
         self.subtitle_length = 0
         self.finished_subtitle_length = 0
         self.custom_prompt_text = ""
@@ -124,7 +125,8 @@ class SubtitleThread(QThread):
             assert subtitle_config is not None, self.tr("字幕配置为空")
 
             Path(self.task.output_path).parent.mkdir(parents=True, exist_ok=True)
-            asr_data = (ASRData.from_json(self.input_data) if self.input_data is not None
+            initial_data = self.input_data if self.input_data is not None else self.initial_data
+            asr_data = (ASRData.from_json(initial_data) if initial_data is not None
                         else ASRData.from_subtitle_file(subtitle_path))
 
             # 1. 分割成字词级时间戳（对于非断句字幕且开启分割选项）
@@ -216,25 +218,6 @@ class SubtitleThread(QThread):
                 layout=subtitle_config.subtitle_layout or SubtitleLayoutEnum.ONLY_TRANSLATE,
             )
             logger.info(f"字幕保存到 {self.task.output_path}")
-
-            # 6. 文件移动与清理
-            if self.task.need_next_task and self.task.video_path:
-                # 保存srt/ass文件到视频目录（对于全流程任务）
-                save_srt_path = (
-                    Path(self.task.output_path).with_suffix(".srt")
-                )
-                asr_data.to_srt(
-                    save_path=str(save_srt_path),
-                    layout=subtitle_config.subtitle_layout,
-                )
-                save_ass_path = (
-                    Path(self.task.output_path).with_suffix(".ass")
-                )
-                asr_data.to_ass(
-                    save_path=str(save_ass_path),
-                    layout=subtitle_config.subtitle_layout,
-                    style_str=subtitle_config.subtitle_style,
-                )
 
             self.progress.emit(100, self.tr("优化完成"))
             logger.info("优化完成")

@@ -71,9 +71,9 @@ def test_collection_discovers_each_face():
 
 
 @pytest.mark.parametrize("translated,layout,expected", [
-    (False, SubtitleLayoutEnum.ONLY_TRANSLATE, "课程_字幕_原文.srt"),
-    (True, SubtitleLayoutEnum.ORIGINAL_ON_TOP, "课程_字幕_双语-原文在上-简体中文.srt"),
-    (True, SubtitleLayoutEnum.ONLY_TRANSLATE, "课程_字幕_译文-简体中文.srt"),
+    (False, SubtitleLayoutEnum.ONLY_TRANSLATE, "课程_字幕_原文.ass"),
+    (True, SubtitleLayoutEnum.ORIGINAL_ON_TOP, "课程_字幕_双语-原文在上-简体中文.ass"),
+    (True, SubtitleLayoutEnum.ONLY_TRANSLATE, "课程_字幕_译文-简体中文.ass"),
 ])
 def test_subtitle_name_describes_actual_content(tmp_path, translated, layout, expected, monkeypatch):
     from videocaptioner.core.translate.types import TargetLanguage

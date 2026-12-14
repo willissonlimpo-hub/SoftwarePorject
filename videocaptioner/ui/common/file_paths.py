@@ -34,7 +34,5 @@ def transcription_outputs(task):
 
 
 def subtitle_outputs(task):
-    paths = [str(task.output_path)]
-    if task.need_next_task and task.video_path:
-        paths.extend(str(Path(task.output_path).with_suffix(ext)) for ext in (".srt", ".ass"))
-    return list(dict.fromkeys(paths))
+    """Subtitle processing writes one ASS version; manual saving chooses other formats."""
+    return [str(task.output_path)]

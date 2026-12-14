@@ -1,7 +1,7 @@
 """Readable function history and exact model request details."""
 import json
 
-from PyQt5.QtCore import QFileSystemWatcher, Qt, QTimer
+from PyQt5.QtCore import QFileSystemWatcher, Qt, QTimer, pyqtSlot
 from PyQt5.QtGui import QColor
 from PyQt5.QtWidgets import (
     QApplication,
@@ -144,9 +144,13 @@ class LLMLogsInterface(QWidget):
         self.file_watcher = QFileSystemWatcher(self)
         LOG_PATH.mkdir(parents=True, exist_ok=True)
         self.file_watcher.addPath(str(LOG_PATH))
-        self.file_watcher.fileChanged.connect(lambda _: self.reload_timer.start())
-        self.file_watcher.directoryChanged.connect(lambda _: self.reload_timer.start())
+        self.file_watcher.fileChanged.connect(self._schedule_reload)
+        self.file_watcher.directoryChanged.connect(self._schedule_reload)
         self._load_logs()
+
+    @pyqtSlot(str)
+    def _schedule_reload(self, _path):
+        self.reload_timer.start()
 
     def _setup_ui(self):
         self.mode_combo = ComboBox()

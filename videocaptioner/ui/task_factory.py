@@ -122,7 +122,7 @@ class TaskFactory:
                   result_directory(file_path, output_dir))
         output_name = subtitle_name(video_path or file_path, cfg.subtitle_layout.value,
                                     cfg.target_language.value, cfg.need_translate.value)
-        extension = ".ass" if need_next_task else ".srt"
+        extension = ".ass"
         output_path = str(folder / (output_name + extension))
         if Path(output_path) == Path(file_path):
             output_path = str(folder / (output_name + "_修订" + extension))
@@ -202,6 +202,15 @@ class TaskFactory:
         return task
 
     @staticmethod
+    def get_synthesis_output_path(video_path: str, output_dir: Optional[str] = None) -> str:
+        """Share the actual output path with overwrite checks and previews."""
+        mode = "软字幕" if cfg.soft_subtitle.value else (
+            "压制字幕-圆角背景" if cfg.subtitle_render_mode.value.value == "圆角背景" else "压制字幕-ASS"
+        )
+        return str(result_directory(video_path, output_dir)
+                   / f"{source_name(video_path)}_视频_{mode}.mp4")
+
+    @staticmethod
     def create_synthesis_task(
         video_path: str,
         subtitle_path: str,
@@ -212,11 +221,7 @@ class TaskFactory:
         """创建视频合成任务"""
         video_path = absolute_path(video_path) if video_path else ""
         subtitle_path = absolute_path(subtitle_path)
-        mode = "软字幕" if cfg.soft_subtitle.value else (
-            "压制字幕-圆角背景" if cfg.subtitle_render_mode.value.value == "圆角背景" else "压制字幕-ASS"
-        )
-        output_path = str(result_directory(video_path or subtitle_path, output_dir)
-                          / f"{source_name(video_path or subtitle_path)}_视频_{mode}.mp4")
+        output_path = TaskFactory.get_synthesis_output_path(video_path or subtitle_path, output_dir)
 
         # 只有启用样式时才传入样式配置
         use_style = cfg.use_subtitle_style.value or not cfg.soft_subtitle.value

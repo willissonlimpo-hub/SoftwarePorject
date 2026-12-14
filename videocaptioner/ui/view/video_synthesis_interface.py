@@ -11,6 +11,7 @@ from videocaptioner.core.entities import (
     SubtitleRenderModeEnum,
     SupportedSubtitleFormats,
     SupportedVideoFormats,
+    SynthesisTask,
     VideoQualityEnum,
 )
 from videocaptioner.ui.common.config import cfg
@@ -18,6 +19,7 @@ from videocaptioner.ui.common.signal_bus import signalBus
 from videocaptioner.ui.common.studio_theme import GlassPanel, label
 from videocaptioner.ui.components.file_location_panel import FileLocationPanel
 from videocaptioner.ui.components.option_controls import ConfigCombo, option_field
+from videocaptioner.ui.components.OverwriteConfirmDialog import confirm_overwrite
 from videocaptioner.ui.task_factory import TaskFactory
 from videocaptioner.ui.thread.video_synthesis_thread import VideoSynthesisThread
 
@@ -117,7 +119,6 @@ class VideoSynthesisInterface(QWidget):
         self.subtitle_mode.currentIndexChanged.connect(self.choose_subtitle_mode)
         for item in (cfg.output_dir, cfg.need_video, cfg.soft_subtitle, cfg.subtitle_render_mode, cfg.video_quality, cfg.use_subtitle_style):
             item.valueChanged.connect(self._settings_changed)
-        signalBus.soft_subtitle_changed.connect(lambda value: cfg.set(cfg.soft_subtitle, value))
         signalBus.need_video_changed.connect(lambda value: cfg.set(cfg.need_video, value))
         signalBus.subtitle_render_mode_changed.connect(lambda value: cfg.set(cfg.subtitle_render_mode, SubtitleRenderModeEnum(value)))
 
@@ -231,6 +232,16 @@ class VideoSynthesisInterface(QWidget):
         self.refresh_locations()
         self.sync_options()
 
+    def _confirm_overwrite(self, task: SynthesisTask) -> tuple[bool, bool]:
+        config = task.synthesis_config
+        if not config or not config.need_video or not task.output_path:
+            return True, False
+        if not Path(task.output_path).exists():
+            return True, False
+        if not confirm_overwrite(self, [task.output_path]):
+            return False, False
+        return True, True
+
     def start_video_synthesis(self, need_create_task=True):
         if self._running:
             return
@@ -243,13 +254,17 @@ class VideoSynthesisInterface(QWidget):
             self.on_video_synthesis_finished(self.task)
             self.locations.open_output()
             return
+        can_start, overwrite_existing = self._confirm_overwrite(self.task)
+        if not can_start:
+            self.status_label.setText('已取消导出，现有文件未修改')
+            return
         self.locations.set_inputs([self.task.video_path, self.task.subtitle_path])
         self.locations.set_outputs([self.task.output_path])
         self.progress_bar.show()
         self.progress_bar.resume()
         self.progress_bar.reset()
         self._set_running(True)
-        self.video_synthesis_thread = VideoSynthesisThread(self.task)
+        self.video_synthesis_thread = VideoSynthesisThread(self.task, overwrite_existing=overwrite_existing)
         self.video_synthesis_thread.finished.connect(self.on_video_synthesis_finished)
         self.video_synthesis_thread.progress.connect(self.on_video_synthesis_progress)
         self.video_synthesis_thread.error.connect(self.on_video_synthesis_error)

@@ -234,3 +234,23 @@ def test_actual_openai_sdk_retries_and_parses_response(records):
     assert token_text(rows[0], "total") == "6+"
     children = rows[0]["children"]
     assert [item["retry_index"] for item in children] == ["0", "1"]
+
+
+def test_deleted_history_disconnects_pending_file_notifications(qapp, tmp_path, monkeypatch):
+    from PyQt5 import sip
+    from PyQt5.QtCore import QCoreApplication, QEvent
+    from PyQt5.QtTest import QTest
+
+    import videocaptioner.ui.view.llm_logs_interface as ui
+
+    log = tmp_path / "requests.jsonl"
+    log.write_text("", encoding="utf-8")
+    monkeypatch.setattr(ui, "LLM_LOG_FILE", log)
+    monkeypatch.setattr(ui, "LOG_PATH", tmp_path)
+    page = ui.LLMLogsInterface()
+    page._schedule_reload(str(log))
+    page.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    assert sip.isdeleted(page)
+    log.write_text("{}\n", encoding="utf-8")
+    QTest.qWait(220)
