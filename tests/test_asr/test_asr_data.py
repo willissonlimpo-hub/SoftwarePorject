@@ -431,6 +431,42 @@ class TestFormatConversionEdgeCases:
         assert parsed.segments[0].text == "Hello"
         assert parsed.segments[0].translated_text == "你好"
 
+    def test_external_srt_defaults_to_original_on_top(self):
+        """无布局标记的外部双语 SRT 默认按原文在上解析"""
+        srt = (
+            "1\n00:00:00,000 --> 00:00:01,000\n"
+            "Hello\n你好\n"
+        )
+
+        parsed = ASRData.from_srt(srt)
+
+        assert parsed.segments[0].text == "Hello"
+        assert parsed.segments[0].translated_text == "你好"
+
+    def test_external_ass_without_marker_defaults_to_original_on_top(self):
+        """无布局标记的外部 ASS 默认按 Default=原文、Secondary=译文解析"""
+        asr_data = ASRData([ASRDataSeg("Hello", 0, 1000, translated_text="你好")])
+        ass = asr_data.to_ass(layout=SubtitleLayoutEnum.ORIGINAL_ON_TOP).replace(
+            "; VideoCaptionerLayout: ORIGINAL_ON_TOP\n", ""
+        )
+
+        parsed = ASRData.from_ass(ass)
+
+        assert parsed.segments[0].text == "Hello"
+        assert parsed.segments[0].translated_text == "你好"
+
+    def test_ass_layout_marker_overrides_conflicting_hint(self):
+        """ASS 内嵌布局标记优先于调用方传入的冲突布局提示"""
+        asr_data = ASRData([ASRDataSeg("Hello", 0, 1000, translated_text="你好")])
+        ass = asr_data.to_ass(layout=SubtitleLayoutEnum.TRANSLATE_ON_TOP)
+
+        parsed = ASRData.from_ass(
+            ass, layout=SubtitleLayoutEnum.ORIGINAL_ON_TOP
+        )
+
+        assert parsed.segments[0].text == "Hello"
+        assert parsed.segments[0].translated_text == "你好"
+
     def test_json_large_dataset(self):
         """测试大数据集JSON转换"""
         segments = [

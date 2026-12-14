@@ -13,8 +13,10 @@ from pathlib import Path
 import pytest
 from PyQt5.QtCore import QEventLoop, QTimer
 
+import videocaptioner.ui.thread.subtitle_thread as subtitle_thread_module
 from videocaptioner.core.entities import (
     SubtitleConfig,
+    SubtitleLayoutEnum,
     SubtitleTask,
     TranslatorServiceEnum,
 )
@@ -310,6 +312,107 @@ class TestSubtitleThreadFullPipeline:
 
         assert "error" not in results, f"Failed: {results.get('error')}"
         assert "output" in results
+
+
+class TestSubtitleThreadOutput:
+    """Test unified output behavior."""
+
+    @pytest.fixture
+    def fake_translator(self, monkeypatch):
+        class FakeTranslator:
+            def translate_subtitle(self, asr_data):
+                for seg in asr_data.segments:
+                    seg.translated_text = f"中文译文:{seg.text}"
+                return asr_data
+
+        monkeypatch.setattr(
+            subtitle_thread_module,
+            "create_translator_from_config",
+            lambda *args, **kwargs: FakeTranslator(),
+        )
+
+    @staticmethod
+    def _translation_config() -> SubtitleConfig:
+        return SubtitleConfig(
+            need_split=False,
+            need_optimize=False,
+            need_translate=True,
+            translator_service=TranslatorServiceEnum.GOOGLE,
+            target_language=TargetLanguage.SIMPLIFIED_CHINESE,
+            subtitle_layout=SubtitleLayoutEnum.TRANSLATE_ON_TOP,
+            thread_num=1,
+            batch_size=1,
+        )
+
+    def test_full_flow_only_outputs_one_ass_and_keeps_raw_srt(
+        self, tmp_path, fake_translator
+    ):
+        subtitle_dir = tmp_path / "subtitle"
+        subtitle_dir.mkdir()
+        raw_path = subtitle_dir / "【原始字幕】video-model-en.srt"
+        output_path = subtitle_dir / "【样式字幕】video-model-en-google.ass"
+        raw_content = (
+            "1\n"
+            "00:00:00,000 --> 00:00:01,000\n"
+            "Hello world\n"
+        )
+        raw_path.write_text(raw_content, encoding="utf-8")
+
+        task = SubtitleTask(
+            subtitle_path=str(raw_path),
+            video_path=str(tmp_path / "video.mp4"),
+            output_path=str(output_path),
+            subtitle_config=self._translation_config(),
+            need_next_task=True,
+        )
+        results = run_thread_with_timeout(SubtitleThread(task))
+
+        assert "error" not in results, f"Failed: {results.get('error')}"
+        assert output_path.exists()
+        assert raw_path.read_text(encoding="utf-8") == raw_content
+        files = {path for path in tmp_path.rglob("*") if path.is_file()}
+        assert files == {raw_path, output_path}
+        ass_content = output_path.read_text(encoding="utf-8")
+        assert "VideoCaptionerLayout: TRANSLATE_ON_TOP" in ass_content
+        assert "中文译文:Hello world" in ass_content
+
+    def test_initial_data_is_used_without_overwriting_source(
+        self, tmp_path, fake_translator
+    ):
+        source_path = tmp_path / "external.srt"
+        output_path = tmp_path / "【样式字幕】external-google.ass"
+        source_content = (
+            "1\n"
+            "00:00:00,000 --> 00:00:01,000\n"
+            "Original source\n"
+        )
+        source_path.write_text(source_content, encoding="utf-8")
+        initial_data = {
+            "1": {
+                "start_time": 0,
+                "end_time": 1000,
+                "original_subtitle": "Edited text",
+                "translated_subtitle": "",
+            }
+        }
+        task = SubtitleTask(
+            subtitle_path=str(source_path),
+            output_path=str(output_path),
+            subtitle_config=self._translation_config(),
+        )
+        results = run_thread_with_timeout(
+            SubtitleThread(task, initial_data=initial_data)
+        )
+
+        assert "error" not in results, f"Failed: {results.get('error')}"
+        assert output_path.exists()
+        assert source_path.read_text(encoding="utf-8") == source_content
+        files = {path for path in tmp_path.rglob("*") if path.is_file()}
+        assert files == {source_path, output_path}
+        ass_content = output_path.read_text(encoding="utf-8")
+        assert "Edited text" in ass_content
+        assert "中文译文:Edited text" in ass_content
+        assert "Original source" not in ass_content
 
 
 class TestSubtitleThreadError:

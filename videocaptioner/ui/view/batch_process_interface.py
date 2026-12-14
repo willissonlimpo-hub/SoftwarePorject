@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QColor
@@ -40,7 +41,10 @@ from videocaptioner.core.entities import (
     SupportedVideoFormats,
 )
 from videocaptioner.core.utils.platform_utils import open_folder
+from videocaptioner.ui.common.config import cfg
 from videocaptioner.ui.common.studio_theme import EmptyTableState, colors, studio_font
+from videocaptioner.ui.components.OverwriteConfirmDialog import confirm_overwrite
+from videocaptioner.ui.task_factory import TaskFactory
 from videocaptioner.ui.thread.batch_process_thread import (
     BatchProcessThread,
     BatchTask,
@@ -374,6 +378,24 @@ class BatchProcessInterface(QWidget):
                 self.task_table.item(row, 2).setForeground(QColor(colors()["success"]))
                 break
 
+    @staticmethod
+    def _collect_output_conflicts(
+        file_paths: list[str], task_type: BatchTaskType
+    ) -> list[Path]:
+        if task_type != BatchTaskType.FULL_PROCESS or not cfg.need_video.value:
+            return []
+        conflicts: list[Path] = []
+        seen: set[str] = set()
+        for file_path in file_paths:
+            output_path = Path(TaskFactory.get_synthesis_output_path(file_path))
+            key = str(output_path).casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            if output_path.exists():
+                conflicts.append(output_path)
+        return conflicts
+
     def start_all_tasks(self):
         # 检查是否有任务
         if self.task_table.rowCount() == 0:
@@ -387,12 +409,12 @@ class BatchProcessInterface(QWidget):
             return
 
         # 检查是否有等待处理的任务
-        waiting_tasks = 0
+        waiting_files = []
         for row in range(self.task_table.rowCount()):
             if self.task_table.item(row, 2).text() == str(BatchTaskStatus.WAITING):
-                waiting_tasks += 1
+                waiting_files.append(self.task_table.item(row, 0).toolTip())
 
-        if waiting_tasks == 0:
+        if not waiting_files:
             InfoBar.warning(
                 title="无待处理任务",
                 content="所有任务已经在处理或已完成",
@@ -402,24 +424,35 @@ class BatchProcessInterface(QWidget):
             )
             return
 
+        task_type = BatchTaskType(self.task_type_combo.currentText())
+        conflicts = self._collect_output_conflicts(waiting_files, task_type)
+        if conflicts and not confirm_overwrite(self, conflicts):
+            return
+        overwrite_existing = bool(conflicts)
+
         # 显示开始处理的提示
         InfoBar.success(
             title=self.tr("开始处理"),
-            content=f"开始处理 {waiting_tasks} 个任务",
+            content=f"开始处理 {len(waiting_files)} 个任务",
             duration=INFOBAR_DURATION_SUCCESS,
             position=InfoBarPosition.TOP,
             parent=self,
         )
         # 开始处理任务
-        for row in range(self.task_table.rowCount()):
-            file_path = self.task_table.item(row, 0).toolTip()
-            status = self.task_table.item(row, 2).text()
-            if status == str(BatchTaskStatus.WAITING):
-                task_type = BatchTaskType(self.task_type_combo.currentText())
-                batch_task = BatchTask(file_path, task_type)
-                self.batch_thread.add_task(batch_task)
+        for file_path in waiting_files:
+            batch_task = BatchTask(
+                file_path,
+                task_type,
+                overwrite_existing=overwrite_existing,
+            )
+            self.batch_thread.add_task(batch_task)
 
     def start_task(self, file_path: str):
+        task_type = BatchTaskType(self.task_type_combo.currentText())
+        conflicts = self._collect_output_conflicts([file_path], task_type)
+        if conflicts and not confirm_overwrite(self, conflicts):
+            return
+
         # 显示开始处理的提示
         file_name = os.path.basename(file_path)
         InfoBar.success(
@@ -431,8 +464,11 @@ class BatchProcessInterface(QWidget):
         )
 
         # 创建并添加单个任务
-        task_type = BatchTaskType(self.task_type_combo.currentText())
-        batch_task = BatchTask(file_path, task_type)
+        batch_task = BatchTask(
+            file_path,
+            task_type,
+            overwrite_existing=bool(conflicts),
+        )
         self.batch_thread.add_task(batch_task)
 
     def cancel_task(self, file_path: str):

@@ -54,6 +54,7 @@ from videocaptioner.core.utils.platform_utils import open_folder, reveal_in_expl
 from videocaptioner.ui.common.config import cfg
 from videocaptioner.ui.common.signal_bus import signalBus
 from videocaptioner.ui.common.studio_theme import DARK, LIGHT, EmptyTableState, polish_dialog
+from videocaptioner.ui.components.ConfigToggleAction import ConfigToggleAction
 from videocaptioner.ui.components.SubtitleSettingDialog import SubtitleSettingDialog
 from videocaptioner.ui.task_factory import TaskFactory
 from videocaptioner.ui.thread.subtitle_thread import RetranslateThread, SubtitleThread
@@ -222,8 +223,6 @@ class SubtitleInterface(QWidget):
         self.layout_button.setText(
             cfg.subtitle_layout.value.value
         )  # Get enum's string value
-        self.translate_button.setChecked(cfg.need_translate.value)
-        self.optimize_button.setChecked(cfg.need_optimize.value)
         self.target_language_button.setText(cfg.target_language.value.value)
         self.target_language_button.setEnabled(cfg.need_translate.value)
 
@@ -342,26 +341,23 @@ class SubtitleInterface(QWidget):
         )
 
         # 字幕校正开关
-        self.optimize_button = Action(
+        self.optimize_toggle = ConfigToggleAction(
             FIF.EDIT,
             self.tr("字幕校正"),
-            triggered=self.on_subtitle_optimization_changed,
-            checkable=True
-        )
-        optimize_widget = self.operation_bar.addAction(self.optimize_button)
-        optimize_widget.setProperty("studioPrimaryChecked", True)
+            cfg.need_optimize,
+            parent=self,
+        ).add_to(self.operation_bar)
 
         self.operation_bar.addSeparator()
 
         # 字幕翻译开关
-        self.translate_button = Action(
+        self.translate_toggle = ConfigToggleAction(
             FIF.LANGUAGE,
             self.tr("字幕翻译"),
-            triggered=self.on_subtitle_translation_changed,
-            checkable=True
-        )
-        translate_widget = self.operation_bar.addAction(self.translate_button)
-        translate_widget.setProperty("studioPrimaryChecked", True)
+            cfg.need_translate,
+            parent=self,
+            on_changed=self.on_subtitle_translation_changed,
+        ).add_to(self.operation_bar)
 
         # 目标语言选择
         self.target_language_button = TransparentDropDownPushButton(
@@ -536,12 +532,6 @@ class SubtitleInterface(QWidget):
     def _setup_signals(self) -> None:
         signalBus.subtitle_layout_changed.connect(self.on_subtitle_layout_changed)
         signalBus.target_language_changed.connect(self.on_target_language_changed)
-        signalBus.subtitle_optimization_changed.connect(
-            self.on_subtitle_optimization_changed
-        )
-        signalBus.subtitle_translation_changed.connect(
-            self.on_subtitle_translation_changed
-        )
         # self.subtitle_setting_button.clicked.connect(self.show_subtitle_settings)
         # self.video_player_button.clicked.connect(self.show_video_player)
 
@@ -575,10 +565,19 @@ class SubtitleInterface(QWidget):
         if not self.task:
             return
         original_subtitle_save_path = Path(str(self.task.subtitle_path))
-        asr_data = ASRData.from_subtitle_file(str(original_subtitle_save_path))
+        self._populate_subtitle_model(str(original_subtitle_save_path))
+        self.status_label.setText(self.tr("已加载文件"))
+
+    def _populate_subtitle_model(self, file_path: str) -> None:
+        """读取字幕文件并填入表格模型
+
+        外部字幕文件没有布局元数据时统一按“原文在上”解析；不传入当前 GUI
+        布局设置，避免导入时原文/译文列颠倒。带布局标记的 ASS 由
+        ASRData.from_subtitle_file() 按标记解析。
+        """
+        asr_data = ASRData.from_subtitle_file(file_path)
         self.model._data = asr_data.to_json()
         self.model.layoutChanged.emit()
-        self.status_label.setText(self.tr("已加载文件"))
 
     def start_subtitle_optimization(self, need_create_task: bool = True) -> None:
         if self._is_processing():
@@ -598,15 +597,17 @@ class SubtitleInterface(QWidget):
         self.cancel_button.show()
 
         if need_create_task:
-            # 将当前表格状态写回原文件，保留用户的合并/删除/编辑
-            if self.model._data:
-                ASRData.from_json(self.model._data).to_srt(save_path=self.subtitle_path)
             self.task = TaskFactory.create_subtitle_task(file_path=self.subtitle_path)
         if not self.task:
             self.start_button.setEnabled(True)
             self.cancel_button.hide()
             return
-        self.subtitle_optimization_thread = SubtitleThread(self.task)
+        initial_data = (
+            dict(self.model._data) if need_create_task and self.model._data else None
+        )
+        self.subtitle_optimization_thread = SubtitleThread(
+            self.task, initial_data=initial_data
+        )
         self.subtitle_optimization_thread.finished.connect(
             self.on_subtitle_optimization_finished
         )
@@ -773,9 +774,7 @@ class SubtitleInterface(QWidget):
 
     def load_subtitle_file(self, file_path: str) -> None:
         self.subtitle_path = file_path
-        asr_data = ASRData.from_subtitle_file(file_path)
-        self.model._data = asr_data.to_json()
-        self.model.layoutChanged.emit()
+        self._populate_subtitle_model(file_path)
         self.status_label.setText(self.tr("已加载文件"))
 
     def dragEnterEvent(self, event: QDragEnterEvent) -> None:
@@ -1119,18 +1118,8 @@ class SubtitleInterface(QWidget):
                 )
                 break
 
-    def on_subtitle_optimization_changed(self, checked: bool) -> None:
-        """处理字幕优化开关变更"""
-        cfg.set(cfg.need_optimize, checked)
-        self.optimize_button.setChecked(checked)
-
     def on_subtitle_translation_changed(self, checked: bool) -> None:
         """处理字幕翻译开关变更"""
-        cfg.set(cfg.need_translate, checked)
-
-        # 同步开关状态
-        self.translate_button.setChecked(checked)
-
         # 翻译关闭时，禁用目标语言选择
         self.target_language_button.setEnabled(checked)
 

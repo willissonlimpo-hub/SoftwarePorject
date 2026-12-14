@@ -40,6 +40,8 @@ from videocaptioner.core.utils.platform_utils import open_folder
 from videocaptioner.ui.common.config import cfg
 from videocaptioner.ui.common.signal_bus import signalBus
 from videocaptioner.ui.common.studio_theme import label
+from videocaptioner.ui.components.ConfigToggleAction import ConfigToggleAction
+from videocaptioner.ui.components.OverwriteConfirmDialog import confirm_overwrite
 from videocaptioner.ui.task_factory import TaskFactory
 from videocaptioner.ui.thread.video_synthesis_thread import VideoSynthesisThread
 
@@ -140,27 +142,28 @@ class VideoSynthesisInterface(QWidget):
     def _setup_command_bar(self):
         """设置顶部命令栏"""
         # 添加软字幕选项
-        self.soft_subtitle_action = Action(
+        self.soft_subtitle_toggle = ConfigToggleAction(
             FIF.FONT,
             self.tr("软字幕"),
-            triggered=self.on_soft_subtitle_action_triggered,
-            checkable=True,
-        )
-        self.soft_subtitle_action.setToolTip(self.tr("使用软字幕嵌入视频"))
-        self.command_bar.addAction(self.soft_subtitle_action)
+            cfg.soft_subtitle,
+            parent=self,
+            tooltip=self.tr("使用软字幕嵌入视频"),
+            on_triggered=self.on_soft_subtitle_action_triggered,
+        ).add_to(self.command_bar)
 
         # 添加分隔符
         self.command_bar.addSeparator()
 
         # 添加使用样式开关
-        self.use_style_action = Action(
+        self.use_style_toggle = ConfigToggleAction(
             FIF.PALETTE,
             self.tr("使用样式"),
-            triggered=self.on_use_style_action_triggered,
-            checkable=True,
-        )
-        self.use_style_action.setToolTip(self.tr("启用字幕样式渲染"))
-        self.command_bar.addAction(self.use_style_action)
+            cfg.use_subtitle_style,
+            parent=self,
+            tooltip=self.tr("启用字幕样式渲染"),
+            on_changed=self.on_use_style_changed,
+            on_triggered=self.on_use_style_action_triggered,
+        ).add_to(self.command_bar)
 
         self.command_bar.addSeparator()
 
@@ -227,38 +230,23 @@ class VideoSynthesisInterface(QWidget):
         )
 
         # 全局 signalBus
-        signalBus.soft_subtitle_changed.connect(self.on_soft_subtitle_changed)
         signalBus.need_video_changed.connect(self.on_need_video_changed)
         signalBus.video_quality_changed.connect(self.on_video_quality_changed)
-        signalBus.use_subtitle_style_changed.connect(self.on_use_style_changed)
         signalBus.subtitle_render_mode_changed.connect(self.on_render_mode_changed_external)
 
     def set_value(self):
         """设置初始值"""
-        self.soft_subtitle_action.setChecked(cfg.soft_subtitle.value)
         self.on_need_video_changed(cfg.need_video.value)
         self.video_quality_button.setText(cfg.video_quality.value.value)
 
         # 设置样式相关初始值
-        self.use_style_action.setChecked(cfg.use_subtitle_style.value)
         self.render_mode_button.setText(cfg.subtitle_render_mode.value.value)
         self._update_synthesis_controls_state()
 
     def on_soft_subtitle_action_triggered(self, checked: bool):
-        """处理软字幕按钮点击（更新配置）"""
-        cfg.set(cfg.soft_subtitle, checked)
-
-        # 显示说明信息
-        if checked:
-            # 开启软字幕时自动关闭使用样式
-            if self.use_style_action.isChecked():
-                self.use_style_action.setChecked(False)
-                cfg.set(cfg.use_subtitle_style, False)
-                self._update_style_controls_state()
-
-    def on_soft_subtitle_changed(self, checked: bool):
-        """处理外部软字幕配置变更（仅更新UI状态）"""
-        self.soft_subtitle_action.setChecked(checked)
+        """处理软字幕按钮点击"""
+        if checked and self.use_style_toggle.is_checked():
+            self.use_style_toggle.set_checked(False)
 
     def on_need_video_action_triggered(self, checked: bool):
         """处理视频合成按钮点击（更新配置+显示InfoBar）"""
@@ -293,18 +281,11 @@ class VideoSynthesisInterface(QWidget):
 
     def on_use_style_action_triggered(self, checked: bool):
         """处理使用样式开关点击"""
-        cfg.set(cfg.use_subtitle_style, checked)
-        self._update_style_controls_state()
+        if checked and self.soft_subtitle_toggle.is_checked():
+            self.soft_subtitle_toggle.set_checked(False)
 
-        if checked:
-            # 启用样式时自动关闭软字幕
-            if self.soft_subtitle_action.isChecked():
-                self.soft_subtitle_action.setChecked(False)
-                cfg.set(cfg.soft_subtitle, False)
-
-    def on_use_style_changed(self, checked: bool):
-        """处理外部使用样式配置变更（仅更新 UI）"""
-        self.use_style_action.setChecked(checked)
+    def on_use_style_changed(self, _checked: bool):
+        """处理使用样式配置变更（更新依赖控件）"""
         self._update_style_controls_state()
 
     def on_render_mode_changed(self, mode_text: str):
@@ -328,8 +309,8 @@ class VideoSynthesisInterface(QWidget):
         need_video = cfg.need_video.value
 
         # 合成视频关闭时，禁用所有相关选项
-        self.soft_subtitle_action.setEnabled(need_video)
-        self.use_style_action.setEnabled(need_video)
+        self.soft_subtitle_toggle.set_enabled(need_video)
+        self.use_style_toggle.set_enabled(need_video)
         self.video_quality_button.setEnabled(need_video)
 
         # 渲染模式按钮需要同时满足：合成视频开启 且 使用样式开启
@@ -338,7 +319,7 @@ class VideoSynthesisInterface(QWidget):
     def _update_style_controls_state(self):
         """更新样式相关控件的启用/禁用状态"""
         need_video = cfg.need_video.value
-        use_style = self.use_style_action.isChecked()
+        use_style = self.use_style_toggle.is_checked()
         # 渲染模式按钮：需要合成视频开启 且 使用样式开启
         self.render_mode_button.setEnabled(need_video and use_style)
 
@@ -383,22 +364,40 @@ class VideoSynthesisInterface(QWidget):
             self.video_input.setText(self.task.video_path)
             self.subtitle_input.setText(self.task.subtitle_path)
 
+    def _confirm_overwrite(self, task: SynthesisTask) -> tuple[bool, bool]:
+        config = task.synthesis_config
+        if not config or not config.need_video or not task.output_path:
+            return True, False
+        if not Path(task.output_path).exists():
+            return True, False
+        if not confirm_overwrite(self, [task.output_path]):
+            return False, False
+        return True, True
+
     def start_video_synthesis(self, need_create_task=True):
+        if need_create_task:
+            self.task = self.create_task()
+        if not self.task:
+            self.synthesize_button.setEnabled(True)
+            return
+
+        can_start, overwrite_existing = self._confirm_overwrite(self.task)
+        if not can_start:
+            self.synthesize_button.setEnabled(True)
+            self.status_label.setText(self.tr("已取消合成，现有文件未修改"))
+            return
+
         self.synthesize_button.setEnabled(False)
         self.progress_bar.show()
         self.progress_bar.resume()
         self.progress_bar.reset()
-        if need_create_task:
-            self.task = self.create_task()
-
-        if self.task:
-            self.video_synthesis_thread = VideoSynthesisThread(self.task)
-            self.video_synthesis_thread.finished.connect(self.on_video_synthesis_finished)
-            self.video_synthesis_thread.progress.connect(self.on_video_synthesis_progress)
-            self.video_synthesis_thread.error.connect(self.on_video_synthesis_error)
-            self.video_synthesis_thread.start()
-        else:
-            self.synthesize_button.setEnabled(True)
+        self.video_synthesis_thread = VideoSynthesisThread(
+            self.task, overwrite_existing=overwrite_existing
+        )
+        self.video_synthesis_thread.finished.connect(self.on_video_synthesis_finished)
+        self.video_synthesis_thread.progress.connect(self.on_video_synthesis_progress)
+        self.video_synthesis_thread.error.connect(self.on_video_synthesis_error)
+        self.video_synthesis_thread.start()
 
     def process(self):
         self.start_video_synthesis(need_create_task=False)

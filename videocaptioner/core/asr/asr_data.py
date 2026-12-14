@@ -537,7 +537,8 @@ class ASRData:
         Args:
             file_path: Path to subtitle file (.srt, .vtt, .ass, .json)
             layout: Optional layout hint for bilingual subtitle order when the
-                file does not carry layout metadata
+                file does not carry layout metadata. Omit this for external
+                subtitle files so that original-on-top is used by default.
 
         Returns:
             Parsed ASRData instance

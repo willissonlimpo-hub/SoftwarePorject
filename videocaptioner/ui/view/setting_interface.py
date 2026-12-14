@@ -651,16 +651,9 @@ class SettingInterface(QWidget):
         self.transcribeModelCard.comboBox.currentTextChanged.connect(
             signalBus.transcription_model_changed
         )
-        self.subtitleCorrectCard.checkedChanged.connect(
-            signalBus.subtitle_optimization_changed
-        )
-        self.subtitleTranslateCard.checkedChanged.connect(
-            signalBus.subtitle_translation_changed
-        )
         self.targetLanguageCard.comboBox.currentTextChanged.connect(
             signalBus.target_language_changed
         )
-        self.softSubtitleCard.checkedChanged.connect(signalBus.soft_subtitle_changed)
         self.needVideoCard.checkedChanged.connect(signalBus.need_video_changed)
         self.videoQualityCard.comboBox.currentTextChanged.connect(
             signalBus.video_quality_changed

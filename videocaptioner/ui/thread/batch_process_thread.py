@@ -20,9 +20,15 @@ logger = setup_logger("batch_process_thread")
 
 
 class BatchTask:
-    def __init__(self, file_path: str, task_type: BatchTaskType):
+    def __init__(
+        self,
+        file_path: str,
+        task_type: BatchTaskType,
+        overwrite_existing: bool = False,
+    ):
         self.file_path = file_path
         self.task_type = task_type
+        self.overwrite_existing = overwrite_existing
         self.status = BatchTaskStatus.WAITING
         self.progress = 0
         self.error_message = ""
@@ -287,7 +293,10 @@ class BatchProcessThread(QThread):
 
         # 字幕完成后创建视频合成任务
         synthesis_task = self.factory.create_synthesis_task(video_path, subtitle_path)
-        thread = VideoSynthesisThread(synthesis_task)
+        thread = VideoSynthesisThread(
+            synthesis_task,
+            overwrite_existing=batch_task.overwrite_existing,
+        )
         batch_task.current_thread = thread
 
         # 保存线程引用
