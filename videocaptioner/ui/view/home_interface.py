@@ -5,6 +5,7 @@ from PyQt5.QtWidgets import QSizePolicy, QStackedWidget, QVBoxLayout, QWidget
 from qfluentwidgets import InfoBar
 
 from videocaptioner.core.llm.context import generate_task_id
+from videocaptioner.ui.common.config import cfg
 from videocaptioner.ui.common.studio_theme import WorkflowTabs
 from videocaptioner.ui.task_factory import TaskFactory
 from videocaptioner.ui.view.subtitle_interface import SubtitleInterface
@@ -74,11 +75,12 @@ class HomeInterface(QWidget):
         )
 
     def switch_to_transcription(self, file_path):
+        self._output_dir = cfg.output_dir.value
         # 流程开始，生成新的 task_id
         self._current_task_id = generate_task_id()
 
         transcribe_task = TaskFactory.create_transcribe_task(
-            file_path, need_next_task=True, task_id=self._current_task_id
+            file_path, need_next_task=True, task_id=self._current_task_id, output_dir=self._output_dir
         )
         self.transcription_interface.set_task(transcribe_task)
         self.transcription_interface.process()
@@ -88,7 +90,7 @@ class HomeInterface(QWidget):
     def switch_to_subtitle_optimization(self, file_path, video_path):
         # 继续使用同一个 task_id
         subtitle_task = TaskFactory.create_subtitle_task(
-            file_path, video_path, need_next_task=True, task_id=self._current_task_id
+            file_path, video_path, need_next_task=True, task_id=self._current_task_id, output_dir=self._output_dir
         )
         self.subtitle_optimization_interface.set_task(subtitle_task)
         self.subtitle_optimization_interface.process()
@@ -98,7 +100,7 @@ class HomeInterface(QWidget):
     def switch_to_video_synthesis(self, video_path, subtitle_path):
         # 继续使用同一个 task_id，流程结束后清空
         synthesis_task = TaskFactory.create_synthesis_task(
-            video_path, subtitle_path, need_next_task=True, task_id=self._current_task_id
+            video_path, subtitle_path, need_next_task=True, task_id=self._current_task_id, output_dir=self._output_dir
         )
         self._current_task_id = None  # 流程结束
         self.video_synthesis_interface.set_task(synthesis_task)

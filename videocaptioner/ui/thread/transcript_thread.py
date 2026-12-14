@@ -5,9 +5,11 @@ from pathlib import Path
 from PyQt5.QtCore import QThread, pyqtSignal
 
 from videocaptioner.core.asr import transcribe
-from videocaptioner.core.entities import TranscribeOutputFormatEnum, TranscribeTask
+from videocaptioner.core.asr.asr_data import ASRData
+from videocaptioner.core.entities import TranscribeTask
 from videocaptioner.core.utils.logger import setup_logger
 from videocaptioner.core.utils.video_utils import video2audio
+from videocaptioner.ui.common.file_paths import transcription_outputs
 
 logger = setup_logger("transcript_thread")
 
@@ -69,7 +71,7 @@ class TranscriptThread(QThread):
             return False
 
         subtitle_file = downloaded_subtitles[0]
-        self.task.output_path = str(subtitle_file)
+        self._save_outputs(ASRData.from_subtitle_file(str(subtitle_file)))
         logger.info(f"字幕文件已下载，跳过转录。找到下载的字幕文件：{subtitle_file}")
         self.progress.emit(100, self.tr("字幕已下载"))
         self.finished.emit(self.task)
@@ -114,35 +116,20 @@ class TranscriptThread(QThread):
                 callback=self.progress_callback,
             )
 
-            # 保存字幕文件（根据配置的输出格式）
-            output_path = Path(self.task.output_path)
-            output_format_enum = self.task.transcribe_config.output_format
-            base_path = output_path.with_suffix("")
-
-            # 根据选择的格式导出
-            if output_format_enum == TranscribeOutputFormatEnum.ALL:
-                formats_to_export = [
-                    fmt.value.lower()
-                    for fmt in TranscribeOutputFormatEnum
-                    if fmt != TranscribeOutputFormatEnum.ALL
-                ]
-            else:
-                formats_to_export = [output_format_enum.value.lower()]
-
-            if self.task.need_next_task:
-                formats_to_export.append(TranscribeOutputFormatEnum.SRT.value.lower())
-            formats_to_export = list(set(formats_to_export))
-
-            # 保存字幕文件
-            for fmt in formats_to_export:
-                save_path = f"{base_path}.{fmt}"
-                asr_data.save(save_path)
-                logger.info("%s 字幕文件已保存到: %s", fmt.upper(), save_path)
+            self._save_outputs(asr_data)
 
             self.progress.emit(100, self.tr("转录完成"))
             self.finished.emit(self.task)
         finally:
             Path(temp_audio_path).unlink(missing_ok=True)
+
+    def _save_outputs(self, asr_data):
+        outputs = transcription_outputs(self.task)
+        for save_path in outputs:
+            Path(save_path).parent.mkdir(parents=True, exist_ok=True)
+            asr_data.save(save_path)
+            logger.info("字幕文件已保存到: %s", save_path)
+        self.task.output_path = outputs[0]
 
     def progress_callback(self, value, message):
         progress = min(20 + (value * 0.8), 100)

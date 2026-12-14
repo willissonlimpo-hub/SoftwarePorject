@@ -1,6 +1,7 @@
 import queue
 import time
 from functools import partial
+from pathlib import Path
 from typing import Dict, Optional
 
 from PyQt5.QtCore import QThread, pyqtSignal
@@ -8,9 +9,13 @@ from PyQt5.QtCore import QThread, pyqtSignal
 from videocaptioner.core.entities import (
     BatchTaskStatus,
     BatchTaskType,
+    SubtitleTask,
+    SynthesisTask,
     TranscribeTask,
 )
 from videocaptioner.core.utils.logger import setup_logger
+from videocaptioner.ui.common.config import cfg
+from videocaptioner.ui.common.file_paths import subtitle_outputs, transcription_outputs
 from videocaptioner.ui.task_factory import TaskFactory
 from videocaptioner.ui.thread.subtitle_thread import SubtitleThread
 from videocaptioner.ui.thread.transcript_thread import TranscriptThread
@@ -22,6 +27,8 @@ logger = setup_logger("batch_process_thread")
 class BatchTask:
     def __init__(self, file_path: str, task_type: BatchTaskType):
         self.file_path = file_path
+        self.output_dir = str(cfg.output_dir.value)
+        self.output_paths = []
         self.task_type = task_type
         self.status = BatchTaskStatus.WAITING
         self.progress = 0
@@ -33,6 +40,7 @@ class BatchProcessThread(QThread):
     # 信号定义
     task_progress = pyqtSignal(str, int, str)  # file_path, progress, status
     task_error = pyqtSignal(str, str)  # file_path, error_message
+    task_results = pyqtSignal(str, list)
     task_completed = pyqtSignal(str)  # file_path
 
     def __init__(self):
@@ -102,8 +110,23 @@ class BatchProcessThread(QThread):
         batch_task.error_message = error
         self.task_error.emit(batch_task.file_path, error)
 
-    def _on_finished_wrapper(self, batch_task: BatchTask, task=None):
+    def _record_outputs(self, batch_task, task):
+        if isinstance(task, TranscribeTask):
+            paths = transcription_outputs(task)
+        elif isinstance(task, SubtitleTask):
+            paths = subtitle_outputs(task)
+        elif isinstance(task, SynthesisTask):
+            paths = [task.output_path if task.synthesis_config.need_video else task.subtitle_path]
+        else:
+            paths = []
+        # Actual files take priority over estimates; keep results from every stage.
+        paths = [str(p) for p in paths if p and Path(p).is_file()]
+        batch_task.output_paths = list(dict.fromkeys(paths + batch_task.output_paths))
+        self.task_results.emit(batch_task.file_path, batch_task.output_paths)
+
+    def _on_finished_wrapper(self, batch_task: BatchTask, *args):
         """完成信号包装器"""
+        self._record_outputs(batch_task, batch_task.current_thread.task)
         batch_task.status = BatchTaskStatus.COMPLETED
         batch_task.progress = 100
         self.task_completed.emit(batch_task.file_path)
@@ -112,7 +135,7 @@ class BatchProcessThread(QThread):
 
     def _handle_transcribe_task(self, batch_task: BatchTask):
         # self.max_concurrent_tasks = 3
-        task = self.factory.create_transcribe_task(batch_task.file_path)
+        task = self.factory.create_transcribe_task(batch_task.file_path, output_dir=batch_task.output_dir)
         thread = TranscriptThread(task)
         batch_task.current_thread = thread
 
@@ -134,7 +157,7 @@ class BatchProcessThread(QThread):
     def _handle_subtitle_task(self, batch_task: BatchTask):
         logger.info(f"开始处理字幕任务: {batch_task.file_path}")
 
-        task = self.factory.create_subtitle_task(batch_task.file_path)
+        task = self.factory.create_subtitle_task(batch_task.file_path, output_dir=batch_task.output_dir)
         thread = SubtitleThread(task)
         batch_task.current_thread = thread
 
@@ -155,7 +178,7 @@ class BatchProcessThread(QThread):
 
     def _handle_trans_sub_task(self, batch_task: BatchTask):
         trans_task = self.factory.create_transcribe_task(
-            batch_task.file_path, need_next_task=True
+            batch_task.file_path, need_next_task=True, output_dir=batch_task.output_dir
         )
         thread = TranscriptThread(trans_task)
         batch_task.current_thread = thread
@@ -185,6 +208,7 @@ class BatchProcessThread(QThread):
         self, batch_task: BatchTask, task: TranscribeTask
     ):
         """转录+字幕任务转录完成包装器"""
+        self._record_outputs(batch_task, batch_task.current_thread.task)
         if batch_task.current_thread in self.threads:
             self.threads.remove(batch_task.current_thread)
 
@@ -192,7 +216,7 @@ class BatchProcessThread(QThread):
         if not task.output_path:
             raise ValueError("Task output_path is None")
         subtitle_task = self.factory.create_subtitle_task(
-            task.output_path, batch_task.file_path, need_next_task=True
+            task.output_path, batch_task.file_path, need_next_task=True, output_dir=batch_task.output_dir
         )
         thread = SubtitleThread(subtitle_task)
         batch_task.current_thread = thread
@@ -219,7 +243,7 @@ class BatchProcessThread(QThread):
     def _handle_full_process_task(self, batch_task: BatchTask):
         # 首先创建转录任务
         trans_task = self.factory.create_transcribe_task(
-            batch_task.file_path, need_next_task=True
+            batch_task.file_path, need_next_task=True, output_dir=batch_task.output_dir
         )
         thread = TranscriptThread(trans_task)
         batch_task.current_thread = thread
@@ -243,6 +267,7 @@ class BatchProcessThread(QThread):
 
     def on_full_process_finished(self, batch_task: BatchTask, task: TranscribeTask):
         """处理转录完成后开始字幕任务"""
+        self._record_outputs(batch_task, batch_task.current_thread.task)
         if batch_task.current_thread in self.threads:
             self.threads.remove(batch_task.current_thread)
 
@@ -253,6 +278,7 @@ class BatchProcessThread(QThread):
             task.output_path,
             batch_task.file_path,
             need_next_task=True,
+            output_dir=batch_task.output_dir,
         )
         thread = SubtitleThread(subtitle_task)
         batch_task.current_thread = thread
@@ -282,11 +308,12 @@ class BatchProcessThread(QThread):
         self, batch_task: BatchTask, video_path: str, subtitle_path: str
     ):
         """处理字幕完成后开始视频合成任务"""
+        self._record_outputs(batch_task, batch_task.current_thread.task)
         if batch_task.current_thread in self.threads:
             self.threads.remove(batch_task.current_thread)
 
         # 字幕完成后创建视频合成任务
-        synthesis_task = self.factory.create_synthesis_task(video_path, subtitle_path)
+        synthesis_task = self.factory.create_synthesis_task(video_path, subtitle_path, output_dir=batch_task.output_dir)
         thread = VideoSynthesisThread(synthesis_task)
         batch_task.current_thread = thread
 

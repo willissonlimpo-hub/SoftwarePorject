@@ -48,6 +48,7 @@ class VideoSynthesisThread(QThread):
             if not output_path:
                 raise ValueError(self.tr("输出路径为空"))
 
+            Path(output_path).parent.mkdir(parents=True, exist_ok=True)
             video_quality = config.video_quality
             crf = video_quality.get_crf()
             preset = video_quality.get_preset()

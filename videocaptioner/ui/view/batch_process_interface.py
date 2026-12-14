@@ -39,8 +39,15 @@ from videocaptioner.core.entities import (
     SupportedSubtitleFormats,
     SupportedVideoFormats,
 )
-from videocaptioner.core.utils.platform_utils import open_folder
+from videocaptioner.ui.common.config import cfg
+from videocaptioner.ui.common.file_paths import (
+    absolute_path,
+    subtitle_outputs,
+    transcription_outputs,
+)
 from videocaptioner.ui.common.studio_theme import EmptyTableState, colors, studio_font
+from videocaptioner.ui.components.file_location_panel import FileLocationPanel
+from videocaptioner.ui.task_factory import TaskFactory
 from videocaptioner.ui.thread.batch_process_thread import (
     BatchProcessThread,
     BatchTask,
@@ -96,15 +103,22 @@ class BatchProcessInterface(QWidget):
 
         # 创建任务表格
         self.task_table = TableWidget()
-        self.task_table.setColumnCount(3)
-        self.task_table.setHorizontalHeaderLabels(["文件名", "进度", "状态"])
+        self.task_table.setColumnCount(5)
+        self.task_table.setHorizontalHeaderLabels(["文件名", "进度", "状态", "输入完整路径", "输出文件"])
 
         # 设置表格样式
         self.task_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         self.task_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Fixed)
         self.task_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Fixed)
-        self.task_table.setColumnWidth(1, 250)  # 进度条列宽
-        self.task_table.setColumnWidth(2, 160)  # 状态列宽
+        self.task_table.setColumnWidth(1, 120)  # 进度条列宽
+        self.task_table.setColumnWidth(2, 100)  # 状态列宽
+
+        self.task_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Interactive)
+        self.task_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.Interactive)
+        self.task_table.setColumnWidth(3, 220)
+        self.task_table.setColumnWidth(4, 300)
+        self.task_table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.task_table.itemSelectionChanged.connect(self.show_selected_locations)
 
         # 设置行高
         self.task_table.verticalHeader().setDefaultSectionSize(56)  # 设置默认行高
@@ -126,7 +140,11 @@ class BatchProcessInterface(QWidget):
 
         # 添加到主布局
         main_layout.addLayout(top_layout)
+        self.locations = FileLocationPanel(self)
+        self.locations.set_outputs([], note=f"结果目录：{absolute_path(cfg.output_dir.value)}。选择队列中的文件可查看完整输入、输出路径。")
+        main_layout.addWidget(self.locations)
         main_layout.addWidget(self.task_table)
+        cfg.output_dir.valueChanged.connect(self.refresh_pending_locations)
 
         # 连接信号
         self.add_file_btn.clicked.connect(self.on_add_file_clicked)
@@ -135,6 +153,7 @@ class BatchProcessInterface(QWidget):
         self.task_type_combo.currentTextChanged.connect(self.on_task_type_changed)
 
     def setup_connections(self):
+        self.batch_thread.task_results.connect(self.update_actual_outputs)
         # 批处理线程信号连接
         self.batch_thread.task_progress.connect(self.update_task_progress)
         self.batch_thread.task_error.connect(self.on_task_error)
@@ -285,7 +304,52 @@ class BatchProcessInterface(QWidget):
             if any(f.lower().endswith(ext) for ext in valid_extensions)
         ]
 
+    def preview_outputs(self, file_path):
+        kind = BatchTaskType(self.task_type_combo.currentText())
+        if kind == BatchTaskType.SUBTITLE:
+            return subtitle_outputs(TaskFactory.create_subtitle_task(file_path))
+        trans = TaskFactory.create_transcribe_task(file_path, need_next_task=kind != BatchTaskType.TRANSCRIBE)
+        if kind == BatchTaskType.TRANSCRIBE:
+            return transcription_outputs(trans)
+        sub = TaskFactory.create_subtitle_task(trans.output_path, file_path, need_next_task=True)
+        paths = subtitle_outputs(sub) + transcription_outputs(trans)
+        if kind == BatchTaskType.FULL_PROCESS and cfg.need_video.value:
+            paths.insert(0, TaskFactory.create_synthesis_task(file_path, sub.output_path).output_path)
+        return paths
+
+    def _set_output_item(self, row, paths, completed=False):
+        item = QTableWidgetItem(paths[0] if paths else '尚未生成文件')
+        item.setToolTip('\n'.join(paths))
+        item.setData(Qt.UserRole, paths)
+        item.setData(Qt.UserRole + 1, completed)
+        self.task_table.setItem(row, 4, item)
+
+    def show_selected_locations(self):
+        row = self.task_table.currentRow()
+        if row < 0 or not self.task_table.item(row, 4):
+            self.locations.set_inputs([])
+            self.locations.set_outputs([], note=f"结果目录：{absolute_path(cfg.output_dir.value)}。选择队列项查看完整路径。")
+            return
+        self.locations.set_inputs([self.task_table.item(row, 0).toolTip()])
+        item = self.task_table.item(row, 4)
+        self.locations.set_outputs(item.data(Qt.UserRole) or [], completed=bool(item.data(Qt.UserRole + 1)))
+
+    def refresh_pending_locations(self, *args):
+        for row in range(self.task_table.rowCount()):
+            source = self.task_table.item(row, 0).toolTip()
+            if source not in self.batch_thread.current_tasks:
+                self._set_output_item(row, self.preview_outputs(source))
+        self.show_selected_locations()
+
+    def update_actual_outputs(self, source, paths):
+        for row in range(self.task_table.rowCount()):
+            if self.task_table.item(row, 0).toolTip() == source:
+                self._set_output_item(row, paths, completed=True)
+                break
+        self.show_selected_locations()
+
     def add_task_to_table(self, file_path):
+        file_path = absolute_path(file_path)
         row = self.task_table.rowCount()
         self.task_table.insertRow(row)
 
@@ -307,6 +371,10 @@ class BatchProcessInterface(QWidget):
         status.setForeground(Qt.gray)  # type: ignore  # 设置字体颜色为灰色
         status.setFont(studio_font())
         self.task_table.setItem(row, 2, status)
+        self.task_table.setItem(row, 3, QTableWidgetItem(file_path))
+        self._set_output_item(row, self.preview_outputs(file_path))
+        self.task_table.setCurrentCell(row, 0)
+        self.show_selected_locations()
 
     def show_context_menu(self, pos):
         row = self.task_table.rowAt(pos.y())
@@ -336,18 +404,12 @@ class BatchProcessInterface(QWidget):
         menu.exec_(self.task_table.viewport().mapToGlobal(pos))
 
     def open_output_folder(self, file_path: str):
-        # 根据任务类型和文件路径确定输出文件夹
-        task_type = BatchTaskType(self.task_type_combo.currentText())
-        file_dir = os.path.dirname(file_path)
-
-        if task_type == BatchTaskType.FULL_PROCESS:
-            # 对于全流程任务，输出在视频同目录下
-            output_dir = file_dir
-        else:
-            # 其他任务输出在文件同目录下
-            output_dir = file_dir
-
-        open_folder(output_dir)
+        for row in range(self.task_table.rowCount()):
+            if self.task_table.item(row, 0).toolTip() == file_path:
+                self.task_table.setCurrentCell(row, 0)
+                self.show_selected_locations()
+                self.locations.open_output()
+                return
 
     def update_task_progress(self, file_path: str, progress: int, status: str):
         for row in range(self.task_table.rowCount()):

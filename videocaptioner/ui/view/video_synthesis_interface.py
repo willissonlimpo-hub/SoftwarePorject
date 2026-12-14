@@ -2,7 +2,6 @@
 
 import os
 import sys
-from pathlib import Path
 
 from PyQt5.QtCore import Qt, pyqtSignal
 from PyQt5.QtGui import QDropEvent
@@ -27,7 +26,6 @@ from qfluentwidgets import FluentIcon as FIF
 from videocaptioner.core.constant import (
     INFOBAR_DURATION_ERROR,
     INFOBAR_DURATION_SUCCESS,
-    INFOBAR_DURATION_WARNING,
 )
 from videocaptioner.core.entities import (
     SubtitleRenderModeEnum,
@@ -36,10 +34,10 @@ from videocaptioner.core.entities import (
     SynthesisTask,
     VideoQualityEnum,
 )
-from videocaptioner.core.utils.platform_utils import open_folder
 from videocaptioner.ui.common.config import cfg
 from videocaptioner.ui.common.signal_bus import signalBus
 from videocaptioner.ui.common.studio_theme import label
+from videocaptioner.ui.components.file_location_panel import FileLocationPanel
 from videocaptioner.ui.task_factory import TaskFactory
 from videocaptioner.ui.thread.video_synthesis_thread import VideoSynthesisThread
 
@@ -52,6 +50,9 @@ class VideoSynthesisInterface(QWidget):
         self.setObjectName("VideoSynthesisInterface")
         self.setAttribute(Qt.WA_StyledBackground, True)  # type: ignore
         self.setAcceptDrops(True)  # 启用拖放功能
+        self.task = None
+        self._locations_complete = False
+        self._running = False
         self.setup_ui()
         self.setup_style()
         self.set_value()
@@ -119,6 +120,8 @@ class VideoSynthesisInterface(QWidget):
         command_layout.addWidget(self.command_bar)
         self.config_layout.addWidget(self.command_container)
 
+        self.locations = FileLocationPanel(self)
+        self.main_layout.addWidget(self.locations)
         self.bottom_layout = QHBoxLayout()
         self.bottom_layout.setSpacing(16)
         self.status_label = label("等待选择素材", "muted")
@@ -215,7 +218,45 @@ class VideoSynthesisInterface(QWidget):
     def setup_style(self):
         self.command_container.setAttribute(Qt.WA_StyledBackground)
 
+    def refresh_locations(self, *args):
+        if self._running or self._locations_complete:
+            return
+        video = self.video_input.text().strip().strip('"')
+        subtitle = self.subtitle_input.text().strip().strip('"')
+        self.locations.set_inputs([p for p in (video, subtitle) if p])
+        if not video or not subtitle:
+            self.locations.set_outputs([])
+            return
+        task = self.task if self.task and self.task.video_path == video and self.task.subtitle_path == subtitle else TaskFactory.create_synthesis_task(video, subtitle)
+        if task.synthesis_config.need_video:
+            self.locations.set_outputs([task.output_path])
+        else:
+            self.locations.set_outputs([subtitle], note='当前为“仅字幕”：保留已有字幕，不生成视频。')
+
+    def _source_changed(self, *args):
+        if self._running:
+            return
+        self._locations_complete = False
+        self.task = None
+        self.refresh_locations()
+
+    def _settings_changed(self, *args):
+        if self._running or self._locations_complete:
+            return
+        self.task = None
+        self.refresh_locations()
+
+    def _set_running(self, running):
+        self._running = running
+        self.locations.set_busy(running)
+        for widget in (self.video_input, self.subtitle_input, self.video_button, self.subtitle_button, self.command_container):
+            widget.setEnabled(not running)
+
     def setup_signals(self):
+        self.video_input.textChanged.connect(self._source_changed)
+        self.subtitle_input.textChanged.connect(self._source_changed)
+        cfg.output_dir.valueChanged.connect(self._settings_changed)
+        cfg.need_video.valueChanged.connect(self._settings_changed)
         cfg.need_video.valueChanged.connect(self.on_need_video_changed)
         # 文件选择相关信号
         self.subtitle_button.clicked.connect(self.choose_subtitle_file)
@@ -361,8 +402,8 @@ class VideoSynthesisInterface(QWidget):
             self.video_input.setText(file_path)
 
     def create_task(self):
-        subtitle_file = self.subtitle_input.text()
-        video_file = self.video_input.text()
+        subtitle_file = self.subtitle_input.text().strip().strip('"')
+        video_file = self.video_input.text().strip().strip('"')
         if not subtitle_file or not video_file:
             InfoBar.error(
                 self.tr("错误"),
@@ -372,11 +413,20 @@ class VideoSynthesisInterface(QWidget):
                 parent=self,
             )
             return None
+        if not os.path.isfile(video_file) or not os.path.isfile(subtitle_file):
+            InfoBar.error('文件不存在', '请检查视频和字幕的完整路径。', parent=self, duration=5000)
+            return None
         return TaskFactory.create_synthesis_task(video_file, subtitle_file)
 
     def set_task(self, task: SynthesisTask):
+        self.video_input.blockSignals(True)
+        self.subtitle_input.blockSignals(True)
         self.task = task
+        self._locations_complete = False
         self.update_info()
+        self.video_input.blockSignals(False)
+        self.subtitle_input.blockSignals(False)
+        self.refresh_locations()
 
     def update_info(self):
         if self.task:
@@ -392,6 +442,9 @@ class VideoSynthesisInterface(QWidget):
             self.task = self.create_task()
 
         if self.task:
+            self.locations.set_inputs([self.task.video_path, self.task.subtitle_path])
+            self.locations.set_outputs([self.task.output_path] if self.task.synthesis_config.need_video else [self.task.subtitle_path])
+            self._set_running(True)
             self.video_synthesis_thread = VideoSynthesisThread(self.task)
             self.video_synthesis_thread.finished.connect(self.on_video_synthesis_finished)
             self.video_synthesis_thread.progress.connect(self.on_video_synthesis_progress)
@@ -406,10 +459,14 @@ class VideoSynthesisInterface(QWidget):
     def on_video_synthesis_finished(self, task):
         self.synthesize_button.setEnabled(True)
         self.progress_bar.setValue(100)
-        self.open_video_folder()
+        self._set_running(False)
+        self._locations_complete = True
+        result = task.output_path if task.synthesis_config.need_video else task.subtitle_path
+        self.locations.set_outputs([result], completed=True, note='' if task.synthesis_config.need_video else '已保留字幕文件；本次未生成视频。')
+        self.status_label.setText('视频已保存' if task.synthesis_config.need_video else '已保留字幕')
         InfoBar.success(
             self.tr("成功"),
-            self.tr("视频合成已完成"),
+            ("视频已保存至：" if task.synthesis_config.need_video else "字幕位置：") + result,
             duration=INFOBAR_DURATION_SUCCESS,
             position=InfoBarPosition.TOP,
             parent=self,
@@ -420,6 +477,7 @@ class VideoSynthesisInterface(QWidget):
         self.status_label.setText(message)
 
     def on_video_synthesis_error(self, error):
+        self._set_running(False)
         self.synthesize_button.setEnabled(True)
         self.progress_bar.error()
         InfoBar.error(
@@ -431,27 +489,7 @@ class VideoSynthesisInterface(QWidget):
         )
 
     def open_video_folder(self):
-        if self.task and self.task.output_path:
-            file_path = Path(self.task.output_path)
-            target_dir = str(
-                file_path.parent
-                if file_path.exists()
-                else (
-                    Path(str(self.task.video_path)).parent
-                    if self.task.video_path
-                    else file_path.parent
-                )
-            )
-            # Cross-platform folder opening
-            open_folder(target_dir)
-        else:
-            InfoBar.warning(
-                self.tr("警告"),
-                self.tr("没有可用的视频文件夹"),
-                duration=INFOBAR_DURATION_WARNING,
-                position=InfoBarPosition.TOP,
-                parent=self,
-            )
+        self.locations.open_output()
 
     def dragEnterEvent(self, event):
         """拖拽进入事件处理"""

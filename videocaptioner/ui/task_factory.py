@@ -16,6 +16,7 @@ from videocaptioner.core.entities import (
     TranscriptAndSubtitleTask,
 )
 from videocaptioner.ui.common.config import cfg
+from videocaptioner.ui.common.file_paths import absolute_path, result_directory
 
 
 class TaskFactory:
@@ -52,23 +53,23 @@ class TaskFactory:
         file_path: str,
         need_next_task: bool = False,
         task_id: Optional[str] = None,
+        output_dir: Optional[str] = None,
     ) -> TranscribeTask:
         """创建转录任务"""
-        # 获取文件名
+        file_path = absolute_path(file_path)
         file_name = Path(file_path).stem
+        folder = result_directory(file_path, output_dir)
 
         # 构建输出路径
         if need_next_task:
             need_word_time_stamp = cfg.need_split.value
             output_path = str(
-                Path(cfg.work_dir.value)
-                / file_name
-                / "subtitle"
+                folder
                 / f"【原始字幕】{file_name}-{cfg.transcribe_model.value.value}-{cfg.transcribe_language.value.value}.srt"
             )
         else:
             need_word_time_stamp = False
-            output_path = str(Path(file_path).parent / f"{file_name}.srt")
+            output_path = str(folder / f"{file_name}.{cfg.transcribe_output_format.value.value.lower() if cfg.transcribe_output_format.value.value != 'All' else 'srt'}")
 
         config = TranscribeConfig(
             transcribe_model=cfg.transcribe_model.value,
@@ -112,8 +113,12 @@ class TaskFactory:
         video_path: Optional[str] = None,
         need_next_task: bool = False,
         task_id: Optional[str] = None,
+        output_dir: Optional[str] = None,
     ) -> SubtitleTask:
         """创建字幕任务"""
+        file_path = absolute_path(file_path)
+        folder = (result_directory(video_path, output_dir) if video_path else
+                  result_directory(file_path, output_dir))
         output_name = (
             Path(file_path).stem.replace("【原始字幕】", "").replace("【下载字幕】", "")
         )
@@ -124,11 +129,11 @@ class TaskFactory:
 
         if need_next_task:
             output_path = str(
-                Path(file_path).parent / f"【样式字幕】{output_name}{suffix}.ass"
+                folder / f"【样式字幕】{output_name}{suffix}.ass"
             )
         else:
             output_path = str(
-                Path(file_path).parent / f"【字幕】{output_name}{suffix}.srt"
+                folder / f"【字幕】{output_name}{suffix}.srt"
             )
 
         # 根据当前选择的LLM服务获取对应的配置
@@ -211,10 +216,13 @@ class TaskFactory:
         subtitle_path: str,
         need_next_task: bool = False,
         task_id: Optional[str] = None,
+        output_dir: Optional[str] = None,
     ) -> SynthesisTask:
         """创建视频合成任务"""
+        video_path = absolute_path(video_path)
+        subtitle_path = absolute_path(subtitle_path)
         output_path = str(
-            Path(video_path).parent / f"【{APP_DISPLAY_NAME}】{Path(video_path).stem}.mp4"
+            result_directory(video_path, output_dir) / f"【{APP_DISPLAY_NAME}】{Path(video_path).stem}.mp4"
         )
 
         # 只有启用样式时才传入样式配置

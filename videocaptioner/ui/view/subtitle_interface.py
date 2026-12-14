@@ -50,10 +50,14 @@ from videocaptioner.core.entities import (
 )
 from videocaptioner.core.subtitle import get_subtitle_style
 from videocaptioner.core.translate.types import TargetLanguage
-from videocaptioner.core.utils.platform_utils import open_folder, reveal_in_explorer
 from videocaptioner.ui.common.config import cfg
+from videocaptioner.ui.common.file_paths import (
+    absolute_path,
+    subtitle_outputs,
+)
 from videocaptioner.ui.common.signal_bus import signalBus
 from videocaptioner.ui.common.studio_theme import DARK, LIGHT, EmptyTableState, polish_dialog
+from videocaptioner.ui.components.file_location_panel import FileLocationPanel
 from videocaptioner.ui.components.SubtitleSettingDialog import SubtitleSettingDialog
 from videocaptioner.ui.task_factory import TaskFactory
 from videocaptioner.ui.thread.subtitle_thread import RetranslateThread, SubtitleThread
@@ -212,6 +216,11 @@ class SubtitleInterface(QWidget):
         self.main_layout.setSpacing(16)
 
         self._setup_top_layout()
+        self.locations = FileLocationPanel(self)
+        self.main_layout.addWidget(self.locations)
+        self._locations_complete = False
+        for item in (cfg.output_dir, cfg.need_translate, cfg.translator_service):
+            item.valueChanged.connect(self.refresh_locations)
         self._setup_subtitle_table()
         self._setup_bottom_layout()
     def _apply_subtitle_theme(self) -> None:
@@ -568,7 +577,9 @@ class SubtitleInterface(QWidget):
         self.start_button.setEnabled(True)
         self.task = task
         self.subtitle_path = task.subtitle_path
+        self._locations_complete = False
         self.update_info(task)
+        self.refresh_locations()
 
     def update_info(self, task: SubtitleTask) -> None:
         """更新页面信息"""
@@ -579,6 +590,13 @@ class SubtitleInterface(QWidget):
         self.model._data = asr_data.to_json()
         self.model.layoutChanged.emit()
         self.status_label.setText(self.tr("已加载文件"))
+
+    def refresh_locations(self, *args):
+        if self._is_processing() or self._locations_complete or not self.subtitle_path:
+            return
+        task = self.task if self.task and self.task.need_next_task else TaskFactory.create_subtitle_task(self.subtitle_path)
+        self.locations.set_inputs([self.subtitle_path])
+        self.locations.set_outputs(subtitle_outputs(task))
 
     def start_subtitle_optimization(self, need_create_task: bool = True) -> None:
         if self._is_processing():
@@ -598,15 +616,17 @@ class SubtitleInterface(QWidget):
         self.cancel_button.show()
 
         if need_create_task:
-            # 将当前表格状态写回原文件，保留用户的合并/删除/编辑
-            if self.model._data:
-                ASRData.from_json(self.model._data).to_srt(save_path=self.subtitle_path)
             self.task = TaskFactory.create_subtitle_task(file_path=self.subtitle_path)
         if not self.task:
             self.start_button.setEnabled(True)
             self.cancel_button.hide()
             return
+        self.locations.set_inputs([self.subtitle_path])
+        self.locations.set_outputs(subtitle_outputs(self.task))
+        self.locations.set_busy(True)
         self.subtitle_optimization_thread = SubtitleThread(self.task)
+        if need_create_task:
+            self.subtitle_optimization_thread.input_data = self.model._data.copy()
         self.subtitle_optimization_thread.finished.connect(
             self.on_subtitle_optimization_finished
         )
@@ -642,13 +662,16 @@ class SubtitleInterface(QWidget):
         self.cancel_button.hide()
         self.progress_bar.setValue(100)
         self.status_label.setText(self.tr("字幕处理完成"))
+        self._locations_complete = True
+        self.locations.set_busy(False)
+        self.locations.set_outputs(subtitle_outputs(self.task), completed=True)
 
         if self.task and self.task.need_next_task:
             self.finished.emit(video_path, output_path)
 
         InfoBar.success(
             self.tr("优化完成"),
-            self.tr("字幕优化已成功完成"),
+            self.tr("字幕已保存至：") + output_path,
             duration=INFOBAR_DURATION_SUCCESS,
             position=InfoBarPosition.BOTTOM,
             parent=self,
@@ -660,6 +683,7 @@ class SubtitleInterface(QWidget):
         self.cancel_button.hide()
         self.progress_bar.error()
         self.status_label.setText(self.tr("字幕处理失败"))
+        self.locations.set_busy(False)
 
         InfoBar.error(
             self.tr("优化失败"),
@@ -714,7 +738,9 @@ class SubtitleInterface(QWidget):
             return
 
         # 获取保存路径
-        default_name = Path(self.subtitle_path).stem
+        suggested = TaskFactory.create_subtitle_task(self.subtitle_path).output_path
+        default_name = str(Path(suggested).with_suffix('.' + format.lower()))
+        Path(default_name).parent.mkdir(parents=True, exist_ok=True)
         file_path, _ = QFileDialog.getSaveFileName(
             self,
             self.tr("保存字幕文件"),
@@ -723,6 +749,8 @@ class SubtitleInterface(QWidget):
         )
         if not file_path:
             return
+        if not Path(file_path).suffix:
+            file_path += '.' + format.lower()
         try:
             # 转换并保存字幕
             asr_data = ASRData.from_json(self.model._data)
@@ -739,7 +767,8 @@ class SubtitleInterface(QWidget):
                 duration=INFOBAR_DURATION_SUCCESS,
                 parent=self,
             )
-            reveal_in_explorer(file_path)
+            self._locations_complete = True
+            self.locations.set_outputs([file_path], completed=True)
         except Exception as e:
             InfoBar.error(
                 self.tr("保存失败"),
@@ -750,29 +779,13 @@ class SubtitleInterface(QWidget):
 
     def on_open_folder_clicked(self) -> None:
         """打开文件夹按钮点击事件"""
-        if not self.task:
-            InfoBar.warning(
-                self.tr("警告"),
-                self.tr("请先加载字幕文件"),
-                duration=INFOBAR_DURATION_WARNING,
-                parent=self,
-            )
-            return
-        if not self.task:
-            return
-        if self.task.output_path:
-            output_path = Path(self.task.output_path)
-            target_dir = str(
-                output_path.parent
-                if output_path.exists()
-                else Path(self.task.subtitle_path).parent
-            )
-        else:
-            target_dir = str(Path(self.task.subtitle_path).parent)
-        open_folder(target_dir)
+        self.locations.open_output()
 
     def load_subtitle_file(self, file_path: str) -> None:
-        self.subtitle_path = file_path
+        self.task = None
+        self._locations_complete = False
+        self.subtitle_path = absolute_path(file_path)
+        self.refresh_locations()
         asr_data = ASRData.from_subtitle_file(file_path)
         self.model._data = asr_data.to_json()
         self.model.layoutChanged.emit()
@@ -1095,6 +1108,7 @@ class SubtitleInterface(QWidget):
             self.progress_bar.resume()  # 恢复正常状态
             self.progress_bar.setValue(0)
             self.status_label.setText(self.tr("已取消校正"))
+            self.locations.set_busy(False)
             InfoBar.warning(
                 self.tr("已取消"),
                 self.tr("字幕校正已取消"),

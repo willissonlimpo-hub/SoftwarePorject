@@ -36,7 +36,14 @@ from videocaptioner.core.entities import (
     get_transcribe_model_display_name,
 )
 from videocaptioner.ui.common.config import cfg
+from videocaptioner.ui.common.file_paths import (
+    absolute_path,
+    subtitle_outputs,
+    transcription_outputs,
+)
 from videocaptioner.ui.common.studio_theme import GlassPanel, label, studio_icon
+from videocaptioner.ui.components.file_location_panel import FileLocationPanel
+from videocaptioner.ui.task_factory import TaskFactory
 from videocaptioner.ui.thread.video_download_thread import VideoDownloadThread
 from videocaptioner.ui.view.log_window import LogWindow
 
@@ -77,6 +84,14 @@ class TaskCreationInterface(QWidget):
         self.main_layout.setContentsMargins(0, 0, 0, 0)
         self.main_layout.setSpacing(16)
         self.setup_search_layout()
+        self.locations = FileLocationPanel(self)
+        self.main_layout.addWidget(self.locations)
+        cfg.output_dir.valueChanged.connect(self.refresh_locations)
+        cfg.work_dir.valueChanged.connect(self.refresh_locations)
+        cfg.need_translate.valueChanged.connect(self.refresh_locations)
+        cfg.translator_service.valueChanged.connect(self.refresh_locations)
+        cfg.transcribe_output_format.valueChanged.connect(self.refresh_locations)
+        cfg.need_video.valueChanged.connect(self.refresh_locations)
         self.setup_status_layout()
         self.setup_info_label()
 
@@ -184,6 +199,7 @@ class TaskCreationInterface(QWidget):
 
     def setup_values(self):
         self.search_input.setText("")
+        self.refresh_locations()
 
     def choose_media_file(self):
         desktop_path = QStandardPaths.writableLocation(QStandardPaths.DesktopLocation)
@@ -199,11 +215,26 @@ class TaskCreationInterface(QWidget):
             self.process()
 
     def on_search_input_changed(self):
+        self.refresh_locations()
         source = self.search_input.text().strip()
         self.start_button.setEnabled(bool(source))
         self.drop_label.setText(
             os.path.basename(source) if os.path.isfile(source) else "导入音视频"
         )
+
+    def refresh_locations(self, *args):
+        source = self.search_input.text().strip().strip('"')
+        if os.path.isfile(source):
+            trans = TaskFactory.create_transcribe_task(source, need_next_task=True)
+            sub = TaskFactory.create_subtitle_task(trans.output_path, source, need_next_task=True)
+            outputs = subtitle_outputs(sub) + transcription_outputs(trans)
+            if cfg.need_video.value:
+                outputs.insert(0, TaskFactory.create_synthesis_task(source, sub.output_path).output_path)
+            self.locations.set_inputs([source])
+            self.locations.set_outputs(outputs)
+        else:
+            self.locations.set_inputs([])
+            self.locations.set_outputs([], note=f"结果保存目录：{absolute_path(cfg.output_dir.value)}。在线视频下载到：{absolute_path(cfg.work_dir.value)}；下载后显示具体文件名。")
 
     def refresh_theme(self):
         self.drop_icon.setPixmap(studio_icon(FluentIcon.VIDEO, size=72).pixmap(72, 72))
@@ -305,6 +336,7 @@ class TaskCreationInterface(QWidget):
     def on_video_download_finished(self, video_file_path):
         """视频下载完成的回调函数"""
         if video_file_path:
+            self.search_input.setText(absolute_path(video_file_path))
             self.finished.emit(video_file_path)
             InfoBar.success(
                 self.tr("下载成功"),

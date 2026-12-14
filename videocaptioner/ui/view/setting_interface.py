@@ -161,12 +161,20 @@ class SettingInterface(QWidget):
 
         # 保存配置卡片
         self.savePathCard = PushSettingCard(
-            self.tr("工作文件夹"),
+            self.tr("更改目录"),
             FIF.SAVE,
-            self.tr("工作目录路径"),
+            self.tr("在线视频下载目录（保存下载的媒体和字幕）"),
             cfg.get(cfg.work_dir),
             self.saveGroup,
         )
+
+        self.outputPathCard = PushSettingCard(
+            self.tr("更改目录"), FIF.FOLDER,
+            self.tr("结果保存目录（按源文件名建立子文件夹）"),
+            str(cfg.output_dir.value), self.saveGroup,
+        )
+        cfg.output_dir.valueChanged.connect(lambda path: self.outputPathCard.setContent(str(path)))
+        self.outputPathCard.setProperty("keepContent", True)
 
         # 个性化配置卡片
         self.cacheEnabledCard = SwitchSettingCard(
@@ -219,6 +227,7 @@ class SettingInterface(QWidget):
         self.subtitleGroup.addSettingCard(self.softSubtitleCard)
         self.subtitleGroup.addSettingCard(self.videoQualityCard)
 
+        self.saveGroup.addSettingCard(self.outputPathCard)
         self.saveGroup.addSettingCard(self.savePathCard)
         self.saveGroup.addSettingCard(self.cacheEnabledCard)
 
@@ -632,6 +641,7 @@ class SettingInterface(QWidget):
 
         # 保存路径
         self.savePathCard.clicked.connect(self.__onsavePathCardClicked)
+        self.outputPathCard.clicked.connect(self.choose_output_directory)
 
         # 字幕样式修改跳转
         self.subtitleStyleCard.linkButton.clicked.connect(
@@ -674,6 +684,11 @@ class SettingInterface(QWidget):
             duration=INFOBAR_DURATION_SUCCESS,
             parent=self,
         )
+
+    def choose_output_directory(self):
+        folder = QFileDialog.getExistingDirectory(self, self.tr("选择结果保存目录"), str(cfg.output_dir.value))
+        if folder:
+            cfg.set(cfg.output_dir, folder)
 
     def __onsavePathCardClicked(self):
         """处理保存路径卡片点击事件"""

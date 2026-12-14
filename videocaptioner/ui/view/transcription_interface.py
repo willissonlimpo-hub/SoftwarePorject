@@ -47,10 +47,15 @@ from videocaptioner.core.entities import (
     get_transcribe_model_display_name,
     resolve_transcribe_model,
 )
-from videocaptioner.core.utils.platform_utils import get_available_transcribe_models, open_folder
+from videocaptioner.core.utils.platform_utils import get_available_transcribe_models
 from videocaptioner.ui.common.config import cfg
+from videocaptioner.ui.common.file_paths import (
+    absolute_path,
+    transcription_outputs,
+)
 from videocaptioner.ui.common.signal_bus import signalBus
 from videocaptioner.ui.common.studio_theme import colors, label, polish_dialog, studio_font
+from videocaptioner.ui.components.file_location_panel import FileLocationPanel
 from videocaptioner.ui.components.transcription_setting_card import TranscriptionSettingCard
 from videocaptioner.ui.components.TranscriptionSettingDialog import TranscriptionSettingDialog
 from videocaptioner.ui.task_factory import TaskFactory
@@ -273,21 +278,7 @@ class VideoInfoCard(CardWidget):
 
     def on_open_folder_clicked(self):
         """打开文件夹按钮点击事件"""
-        if self.task and self.task.output_path:
-            original_subtitle_save_path = Path(str(self.task.output_path))
-            target_dir = str(
-                original_subtitle_save_path.parent
-                if original_subtitle_save_path.exists()
-                else Path(str(self.task.file_path)).parent
-            )
-            open_folder(target_dir)
-        else:
-            InfoBar.warning(
-                self.tr("警告"),
-                self.tr("没有可用的字幕文件夹"),
-                duration=INFOBAR_DURATION_WARNING,
-                parent=self,
-            )
+        self.transcription_interface.locations.open_output()
 
     def start_transcription(self, need_create_task=True):
         """开始转录过程"""
@@ -299,6 +290,10 @@ class VideoInfoCard(CardWidget):
 
         if not self.task:
             return
+        self.transcription_interface.task = self.task
+        self.transcription_interface.locations.set_inputs([self.task.file_path])
+        self.transcription_interface.locations.set_outputs(transcription_outputs(self.task))
+        self.transcription_interface.locations.set_busy(True)
 
         # 将选中的音轨索引作为临时属性传递给 task
         self.task.selected_audio_track_index = self.selected_audio_track_index  # type: ignore
@@ -317,6 +312,7 @@ class VideoInfoCard(CardWidget):
     def on_transcript_error(self, error):
         """处理转录错误"""
         self.transcription_interface.is_processing = False  # type: ignore
+        self.transcription_interface.locations.set_busy(False)
         self.start_button.setEnabled(True)
         self.start_button.setText(self.tr("重新转录"))
         self.progress_ring.hide()
@@ -381,6 +377,11 @@ class TranscriptionInterface(QWidget):
 
         self.video_info_card = VideoInfoCard(self)
         self.main_layout.addWidget(self.video_info_card)
+        self.locations = FileLocationPanel(self)
+        self.main_layout.addWidget(self.locations)
+        self._locations_complete = False
+        for item in (cfg.output_dir, cfg.transcribe_output_format, cfg.transcribe_model, cfg.transcribe_language):
+            item.valueChanged.connect(self.refresh_locations)
 
         # 添加转录设置卡片
         self.transcription_setting_card = TranscriptionSettingCard(self)
@@ -504,6 +505,12 @@ class TranscriptionInterface(QWidget):
     def _on_transcript_finished(self, task: TranscribeTask):
         """转录完成处理"""
         self.is_processing = False
+        self._locations_complete = True
+        self.locations.set_busy(False)
+        outputs = [p for p in transcription_outputs(task) if Path(p).is_file()]
+        self.locations.set_outputs(outputs or [task.output_path], completed=True)
+        if not task.need_next_task:
+            InfoBar.success('转录完成', '字幕已保存至：' + str(task.output_path), parent=self, duration=5000)
         if task.need_next_task:
             self.finished.emit(task.output_path, task.file_path)
 
@@ -530,8 +537,24 @@ class TranscriptionInterface(QWidget):
         if file_path:
             self.update_info(file_path)
 
-    def update_info(self, file_path):
+    def refresh_locations(self, *args):
+        if self.is_processing or self._locations_complete:
+            return
+        source = getattr(self, '_source_path', None)
+        if not source:
+            return
+        task = self.task if self.task and self.task.need_next_task else TaskFactory.create_transcribe_task(source)
+        self.locations.set_inputs([source])
+        self.locations.set_outputs(transcription_outputs(task))
+
+    def update_info(self, file_path, keep_task=False):
         """设置UI"""
+        self._source_path = absolute_path(file_path)
+        self._locations_complete = False
+        if not keep_task:
+            self.task = None
+            self.video_info_card.task = None
+        self.refresh_locations()
         self.video_info_thread = VideoInfoThread(file_path)
         self.video_info_thread.finished.connect(self.video_info_card.update_info)
         self.video_info_thread.error.connect(self._on_video_info_error)
@@ -551,7 +574,7 @@ class TranscriptionInterface(QWidget):
         """设置任务并更新UI"""
         self.task = task
         self.video_info_card.set_task(self.task)
-        self.update_info(self.task.file_path)
+        self.update_info(self.task.file_path, keep_task=True)
 
     def process(self):
         """主处理函数"""

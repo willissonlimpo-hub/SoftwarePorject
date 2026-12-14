@@ -77,6 +77,7 @@ class SubtitleThread(QThread):
         self.subtitle_length = 0
         self.finished_subtitle_length = 0
         self.custom_prompt_text = ""
+        self.input_data = None
         self.optimizer = None
 
     def set_custom_prompt_text(self, text: str):
@@ -122,7 +123,9 @@ class SubtitleThread(QThread):
             subtitle_config = self.task.subtitle_config
             assert subtitle_config is not None, self.tr("字幕配置为空")
 
-            asr_data = ASRData.from_subtitle_file(subtitle_path)
+            Path(self.task.output_path).parent.mkdir(parents=True, exist_ok=True)
+            asr_data = (ASRData.from_json(self.input_data) if self.input_data is not None
+                        else ASRData.from_subtitle_file(subtitle_path))
 
             # 1. 分割成字词级时间戳（对于非断句字幕且开启分割选项）
             if subtitle_config.need_split and not asr_data.is_word_timestamp():
@@ -209,7 +212,7 @@ class SubtitleThread(QThread):
                 if self.task.need_next_task and self.task.video_path:
                     for layout in SubtitleLayoutEnum:
                         save_path = str(
-                            Path(self.task.subtitle_path).parent
+                            Path(self.task.output_path).parent
                             / f"{Path(self.task.video_path).stem}-{layout.value}.srt"
                         )
                         asr_data.save(
@@ -231,14 +234,14 @@ class SubtitleThread(QThread):
             if self.task.need_next_task and self.task.video_path:
                 # 保存srt/ass文件到视频目录（对于全流程任务）
                 save_srt_path = (
-                    Path(self.task.video_path).parent / f"{Path(self.task.video_path).stem}.srt"
+                    Path(self.task.output_path).parent / f"{Path(self.task.video_path).stem}.srt"
                 )
                 asr_data.to_srt(
                     save_path=str(save_srt_path),
                     layout=subtitle_config.subtitle_layout,
                 )
                 save_ass_path = (
-                    Path(self.task.video_path).parent / f"{Path(self.task.video_path).stem}.ass"
+                    Path(self.task.output_path).parent / f"{Path(self.task.video_path).stem}.ass"
                 )
                 asr_data.to_ass(
                     save_path=str(save_ass_path),
