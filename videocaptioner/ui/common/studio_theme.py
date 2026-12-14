@@ -5,7 +5,17 @@ from functools import lru_cache
 from pathlib import Path
 
 from PIL import Image, ImageFilter
-from PyQt5.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt
+from PyQt5.QtCore import (
+    QEasingCurve,
+    QEvent,
+    QObject,
+    QPoint,
+    QPointF,
+    QRectF,
+    QSize,
+    Qt,
+    QVariantAnimation,
+)
 from PyQt5.QtGui import (
     QColor,
     QFont,
@@ -430,12 +440,14 @@ class GlassButtonFilter(QObject):
             hovered = obj.underMouse() and enabled
             primary = isinstance(obj, PrimaryPushButton) and enabled
             selected = obj.isChecked() and enabled
-            accent_checked = bool(obj.property("studioPrimaryChecked")) and selected
+            accent_checked = False
             shadow = obj.graphicsEffect()
             if isinstance(shadow, QGraphicsDropShadowEffect):
-                blur = 10 if pressed else 24 if hovered else 20
-                offset = 1 if pressed else 4 if hovered else 2
-                opacity = (50 if dark else 18) if enabled else 8
+                blur = 6 if pressed else 12 if primary else 8
+                offset = 1 if pressed else 2 if primary else 1
+                opacity = (36 if dark else 16) if primary else (20 if dark else 10)
+                if not enabled:
+                    opacity = 5
                 if shadow.blurRadius() != blur:
                     shadow.setBlurRadius(blur)
                 if shadow.offset().y() != offset:
@@ -508,10 +520,10 @@ def shell_styles():
         QWidget#dropTarget {{ background: {c["glass"]}; border: 1px dashed {c["border"]}; border-radius: 12px; }}
         QLabel#dropIcon {{ background: transparent; border: none; }}
         QWidget#workflowTabs QToolButton {{ background: transparent; border: 1px solid transparent;
-            border-radius: 10px; color: {c["muted"]}; font-size: 14px; padding: 0 18px; }}
+            border-radius: 12px; color: {c["muted"]}; font-size: 14px; padding: 0 16px; }}
         QWidget#workflowTabs QToolButton:hover {{ color: {c["text"]}; background: transparent; }}
         QWidget#workflowTabs QToolButton:checked {{ background: transparent; color: {c["accentText"]};
-            border: 1px solid {c["border"]}; font-weight: 500; }}
+            border: 1px solid transparent; font-weight: 500; }}
         QWidget#workflowTabs QToolButton:focus {{ border-color: {c["accent"]}; }}
         QScrollArea {{ background: transparent; border: none; }}
         QScrollArea > QWidget > QWidget {{ background: transparent; }}
@@ -543,6 +555,13 @@ def control_styles(c):
         PrimaryPushButton:pressed {{ background: {primary}; border-color: {c["accent"]}; }}
         PrimaryPushButton:disabled {{ background: {c["subtle"]}; border-color: {c["border"]}; color: {c["muted"]}; }}
         PushButton:focus, PrimaryPushButton:focus, ComboBox:focus {{ border-color: {c["accent"]}; }}
+        QPushButton[controlSize='tool'] {{ min-height: 24px; padding: 5px 12px; border-radius: 11px; }}
+        QPushButton[controlSize='compact'] {{ min-height: 22px; padding: 5px 10px; border-radius: 10px; }}
+        QPushButton[controlSize='primary'] {{ min-height: 30px; padding: 5px 20px; }}
+        QPushButton[controlSize='tool'][hasIcon='true'],
+        QPushButton[controlSize='compact'][hasIcon='true'] {{ padding-left: 36px; padding-right: 12px; }}
+        QPushButton[controlSize='primary'][hasIcon='true'] {{ padding-left: 40px; padding-right: 16px; }}
+        TransparentDropDownPushButton[controlSize='tool'][hasIcon='true'] {{ padding-left: 36px; padding-right: 32px; }}
         LineEdit, SearchLineEdit {{ background: {c["field"]}; color: {c["text"]};
             border: 1px solid {c["border"]}; border-radius: 12px; padding: 0 12px; min-height: 38px; }}
         LineEdit:hover, SearchLineEdit:hover {{ border-color: {c["borderHover"]}; }}
@@ -688,6 +707,22 @@ def polish_controls(root):
         }
     """
     for button in root.findChildren((QPushButton, QToolButton)):
+        if isinstance(button, PrimaryPushButton):
+            button.setProperty("controlSize", "primary")
+            button.setFixedHeight(42)
+            button.setMinimumWidth(136)
+            button.setIconSize(QSize(18, 18))
+            source_icon = getattr(button, "_icon", None)
+            if isinstance(source_icon, FluentIconBase):
+                # Primary actions keep a light glyph against the blue face in both themes.
+                button.setIcon(source_icon.icon(color=QColor("#ffffff")))
+        elif isinstance(button, (PushButton, TransparentDropDownPushButton)):
+            compact = button.property("controlSize") == "compact"
+            button.setProperty("controlSize", "compact" if compact else "tool")
+            button.setFixedHeight(34 if compact else 36)
+            button.setIconSize(QSize(16, 16))
+        if button.property("workflowTab"):
+            continue
         # Spin-box steppers and editor tool buttons keep their compact affordances.
         if button.width() < 64 or button.height() < 28:
             continue
@@ -731,18 +766,30 @@ class StudioPopupFilter(QObject):
 
 
 class WorkflowTabs(GlassPanel):
+    """Icon tabs with one animated selection surface shared across the row."""
+
     def __init__(self, parent=None, shortcuts=True):
-        super().__init__(parent, radius=15)
+        super().__init__(parent, radius=17)
         self.setObjectName("workflowTabs")
         self.shortcuts = shortcuts
         self.items = {}
+        self._active_key = None
+        self._indicator_rect = QRectF()
+        self._animate_selection = False
+        self._indicator_animation = QVariantAnimation(self)
+        self._indicator_animation.setDuration(180)
+        self._indicator_animation.setEasingCurve(QEasingCurve.OutCubic)
+        self._indicator_animation.valueChanged.connect(self._set_indicator_rect)
         self.group = QButtonGroup(self)
+        self.group.setExclusive(True)
         self.box = QHBoxLayout(self)
-        self.box.setContentsMargins(5, 5, 5, 5)
+        self.box.setContentsMargins(6, 6, 6, 6)
         self.box.setSpacing(4)
+        self.setFixedHeight(54)
 
     def addItem(self, routeKey, text, onClick):
         button = QToolButton(self)
+        button.setProperty("workflowTab", True)
         button.setText(text)
         icons = {
             "TaskCreationInterface": FluentIcon.FOLDER_ADD,
@@ -754,30 +801,90 @@ class WorkflowTabs(GlassPanel):
             "application": FluentIcon.SETTING,
         }
         if routeKey in icons:
-            icon = icons[routeKey]
-            button._studio_icon = icon
-            button.setIcon(studio_icon(icon, size=24))
+            button._studio_icon = icons[routeKey]
+            button.setIcon(studio_icon(button._studio_icon, size=20))
             button.toggled.connect(
                 lambda checked, item=button: item.setIcon(
-                    studio_icon(item._studio_icon, size=24, selected=checked)
+                    studio_icon(item._studio_icon, size=20, selected=checked)
                 )
             )
-            button.setIconSize(QSize(24, 24))
+            button.setIconSize(QSize(20, 20))
             button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         button.setAccessibleName(text)
         button.setToolTip(f"{text}  Ctrl+{len(self.items) + 1}" if self.shortcuts else text)
         button.setCheckable(True)
         button.setCursor(Qt.PointingHandCursor)
-        button.setFixedHeight(38)
+        button.setFixedHeight(42)
         button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        button.installEventFilter(self)
         self.group.addButton(button)
         self.box.addWidget(button, 1)
         self.items[routeKey] = button
+        button.clicked.connect(lambda: self.setCurrentItem(routeKey))
         button.clicked.connect(onClick)
 
+    def eventFilter(self, obj, event):
+        if obj.property("workflowTab"):
+            if event.type() == QEvent.MouseButtonPress:
+                self._animate_selection = event.button() == Qt.LeftButton
+            elif event.type() == QEvent.KeyPress:
+                self._animate_selection = False
+        return super().eventFilter(obj, event)
+
     def setCurrentItem(self, key):
-        if key in self.items:
-            self.items[key].setChecked(True)
+        if key not in self.items:
+            return
+        changed = key != self._active_key
+        self._active_key = key
+        self.items[key].setChecked(True)
+        if changed:
+            self._move_indicator(self._animate_selection and self.isVisible())
+        self._animate_selection = False
+
+    def _set_indicator_rect(self, rect):
+        self._indicator_rect = QRectF(rect)
+        self.update()
+
+    def _move_indicator(self, animate=False):
+        if self._active_key is None:
+            return
+        self.box.activate()
+        target = QRectF(self.items[self._active_key].geometry())
+        self._indicator_animation.stop()
+        if animate and not self._indicator_rect.isEmpty():
+            self._indicator_animation.setStartValue(self._indicator_rect)
+            self._indicator_animation.setEndValue(target)
+            self._indicator_animation.start()
+        else:
+            self._set_indicator_rect(target)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._move_indicator()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._move_indicator()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self._indicator_rect.isEmpty():
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        rect = self._indicator_rect.adjusted(0.5, 0.5, -0.5, -0.5)
+        gradient = QLinearGradient(rect.topLeft(), rect.bottomRight())
+        start = QColor(colors()["accent"])
+        start.setAlpha(68 if isDarkTheme() else 45)
+        end = QColor("#a6a1ef")
+        end.setAlpha(42 if isDarkTheme() else 32)
+        gradient.setColorAt(0, start)
+        gradient.setColorAt(1, end)
+        painter.setBrush(gradient)
+        edge = QColor(colors()["accent"])
+        edge.setAlpha(62 if isDarkTheme() else 38)
+        painter.setPen(QPen(edge, 1))
+        painter.drawRoundedRect(rect, 12, 12)
 
 
 class EmptyTableState(QLabel):

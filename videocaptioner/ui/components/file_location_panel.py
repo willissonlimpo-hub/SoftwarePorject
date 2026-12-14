@@ -1,8 +1,7 @@
-"""Shared source/result locations for all workflow pages."""
-
+"""Compact result locations with optional source and file details."""
 from pathlib import Path
 
-from PyQt5.QtWidgets import QApplication, QFileDialog, QHBoxLayout, QVBoxLayout
+from PyQt5.QtWidgets import QApplication, QFileDialog, QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import ComboBox, InfoBar, LineEdit, PushButton
 
 from videocaptioner.core.utils.platform_utils import open_folder, reveal_in_explorer
@@ -16,81 +15,94 @@ class FileLocationPanel(GlassPanel):
         super().__init__(parent, radius=16)
         self.inputs = []
         self.outputs = []
+        self._completed = False
+        self._expanded = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(16, 12, 16, 12)
         layout.setSpacing(8)
-        title_row = QHBoxLayout()
-        self.title = label("文件位置", "field")
-        title_row.addWidget(self.title)
-        title_row.addStretch()
-        self.change_button = PushButton("更改结果目录", self)
+        header = QHBoxLayout()
+        self.title = label('输出位置', 'field')
+        header.addWidget(self.title)
+        self.count_label = label('', 'caption')
+        header.addWidget(self.count_label)
+        header.addStretch()
+        self.change_button = PushButton('更改目录', self)
         self.change_button.clicked.connect(self.choose_directory)
-        title_row.addWidget(self.change_button)
-        layout.addLayout(title_row)
-        self.input_edit, self.input_button = self._row(layout, "输入", "定位输入")
-        self.output_edit, self.output_button = self._row(layout, "输出", "打开目录")
+        self.details_button = PushButton('详情', self)
+        self.details_button.setCheckable(True)
+        self.details_button.toggled.connect(self._toggle_details)
+        header.addWidget(self.change_button)
+        header.addWidget(self.details_button)
+        layout.addLayout(header)
+        self.output_row, self.output_edit, self.output_button = self._row('结果', '打开目录')
+        layout.addWidget(self.output_row)
         self.result_selector = ComboBox(self)
-        self.result_selector.setAccessibleName("查看本次所有输出文件")
+        self.result_selector.setAccessibleName('查看本次所有输出文件')
         self.result_selector.currentIndexChanged.connect(self._select_output)
-        self.result_selector.hide()
         layout.addWidget(self.result_selector)
+        self.input_row, self.input_edit, self.input_button = self._row('来源', '定位文件')
+        layout.addWidget(self.input_row)
         self.input_button.clicked.connect(self.reveal_input)
         self.output_button.clicked.connect(self.open_output)
-        self.hint = label("", "caption")
-        self.hint.setWordWrap(True)
-        layout.addWidget(self.hint)
+        self.hint = label('', 'caption')
+        self.hint.hide()
         self.set_inputs([])
         self.set_outputs([])
+        for button in self.findChildren(PushButton):
+            button.setProperty('controlSize', 'compact')
+        for edit in (self.output_edit, self.input_edit):
+            edit.setFixedHeight(36)
 
-    def _row(self, layout, name, action):
-        row = QHBoxLayout()
-        caption = label(name, "muted")
+    def _row(self, name, action):
+        container = QWidget(self)
+        row = QHBoxLayout(container)
+        row.setContentsMargins(0, 0, 0, 0)
+        caption = label(name, 'muted')
         caption.setFixedWidth(32)
         row.addWidget(caption)
         edit = LineEdit(self)
         edit.setReadOnly(True)
         edit.setMinimumWidth(0)
-        edit.setAccessibleName(name + "完整路径")
-        edit.setPlaceholderText("尚未选择文件" if name == "输入" else "选择输入后显示完整输出路径")
+        edit.setAccessibleName(name + '完整路径')
+        edit.setPlaceholderText('尚未选择文件')
         row.addWidget(edit, 1)
-        copy = PushButton("复制", self)
-        copy.clicked.connect(
-            lambda: QApplication.clipboard().setText(edit.toolTip() or edit.text())
-        )
+        copy = PushButton('复制', self)
+        copy.setToolTip('复制全部结果路径' if name == '结果' else '复制来源路径')
+        copy.clicked.connect(lambda: QApplication.clipboard().setText(edit.toolTip() or edit.text()))
         row.addWidget(copy)
         button = PushButton(action, self)
         row.addWidget(button)
-        layout.addLayout(row)
-        return edit, button
+        return container, edit, button
+
+    def _toggle_details(self, expanded):
+        self._expanded = expanded
+        self.details_button.setText('收起' if expanded else '详情')
+        self.input_row.setVisible(expanded)
+        self.result_selector.setVisible(expanded and len(self.outputs) > 1)
 
     def set_inputs(self, paths):
-        self.inputs = [absolute_path(p) for p in paths if p]
+        self.inputs = list(dict.fromkeys(absolute_path(p) for p in paths if p))
         self._display(self.input_edit, self.inputs)
         self.input_button.setEnabled(bool(self.inputs) and Path(self.inputs[0]).exists())
+        self.input_row.setVisible(self._expanded)
 
-    def set_outputs(self, paths, completed=False, note=""):
-        self.outputs = [absolute_path(p) for p in paths if p]
-        self._display(self.output_edit, self.outputs)
-        self.output_button.setEnabled(bool(self.outputs))
-        self.title.setText("文件位置 · 已保存" if completed else "文件位置 · 保存预览")
+    def set_outputs(self, paths, completed=False, note=''):
+        self.outputs = list(dict.fromkeys(absolute_path(p) for p in paths if p))
+        self._completed = completed
+        self._display(self.output_edit, self.outputs or [absolute_path(cfg.output_dir.value)])
+        self.output_button.setEnabled(True)
+        self.title.setText('已保存' if completed else '输出位置')
+        self.count_label.setText(f'{len(self.outputs)} 个文件' if len(self.outputs) > 1 else '')
         self.result_selector.blockSignals(True)
         self.result_selector.clear()
         self.result_selector.addItems([Path(p).name for p in self.outputs])
         self.result_selector.blockSignals(False)
-        self.result_selector.setVisible(len(self.outputs) > 1)
-        extra = (
-            f" 共 {len(self.outputs)} 个文件，可从上方列表选择；复制可获取全部路径。"
-            if len(self.outputs) > 1
-            else ""
-        )
-        if len(self.outputs) == 1:
-            extra = f" 文件名：{Path(self.outputs[0]).name}"
-        message = note or (
-            "已保存，可打开目录查看。"
-            if completed
-            else "按输入文件名分文件夹保存；更改目录对后续任务生效。"
-        )
-        self.hint.setText(message + extra)
+        self.result_selector.setVisible(self._expanded and len(self.outputs) > 1)
+        extra = ' · '.join(Path(p).name for p in self.outputs)
+        message = note or ('已保存' if completed else '运行后保存到此处；更改目录对后续任务生效。')
+        self.hint.setText(message + (' ' + extra if extra else ''))
+        self.title.setToolTip(self.hint.text())
+        self.details_button.setToolTip('查看来源路径及全部输出文件')
 
     def _select_output(self, index):
         if 0 <= index < len(self.outputs):
@@ -99,17 +111,15 @@ class FileLocationPanel(GlassPanel):
 
     @staticmethod
     def _display(edit, paths):
-        edit.setText(paths[0] if paths else "")
-        edit.setToolTip("\n".join(paths))
+        edit.setText(paths[0] if paths else '')
+        edit.setToolTip('\n'.join(paths))
         edit.setCursorPosition(len(edit.text()))
 
     def set_busy(self, busy):
         self.change_button.setEnabled(not busy)
 
     def choose_directory(self):
-        folder = QFileDialog.getExistingDirectory(
-            self, "选择统一的结果保存目录", absolute_path(cfg.output_dir.value)
-        )
+        folder = QFileDialog.getExistingDirectory(self, '选择结果目录', absolute_path(cfg.output_dir.value))
         if folder:
             cfg.set(cfg.output_dir, absolute_path(folder))
 
@@ -118,11 +128,9 @@ class FileLocationPanel(GlassPanel):
             reveal_in_explorer(self.inputs[0])
 
     def open_output(self):
-        if not self.outputs:
-            return
-        folder = Path(self.output_edit.text() or self.outputs[0]).parent
+        folder = Path(self.output_edit.text() or self.outputs[0]).parent if self.outputs else Path(absolute_path(cfg.output_dir.value))
         try:
             folder.mkdir(parents=True, exist_ok=True)
             open_folder(str(folder))
         except OSError as exc:
-            InfoBar.error("无法打开输出目录", str(exc), parent=self, duration=5000)
+            InfoBar.error('无法打开目录', str(exc), parent=self, duration=5000)

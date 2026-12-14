@@ -18,7 +18,9 @@ class HomeInterface(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._previous_stage = None
-        self._current_task_id: Optional[str] = None  # 当前流程的任务 ID
+        self._current_task_id: Optional[str] = None
+        self._output_dir = cfg.output_dir.value
+        self._workflow_mode = cfg.workflow_mode.value
 
         # 设置对象名称和样式
         self.setObjectName("HomeInterface")
@@ -26,7 +28,7 @@ class HomeInterface(QWidget):
 
         # 创建分段控件和堆叠控件
         self.pivot = WorkflowTabs(self)
-        self.pivot.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
+        self.pivot.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
 
         self.stackedWidget = QStackedWidget(self)
         self.vBoxLayout = QVBoxLayout(self)
@@ -38,26 +40,27 @@ class HomeInterface(QWidget):
         self.video_synthesis_interface = VideoSynthesisInterface(self)
 
         self.addSubInterface(
-            self.task_creation_interface, "TaskCreationInterface", self.tr("导入媒体")
+            self.task_creation_interface, "TaskCreationInterface", self.tr("导入")
         )
         self.addSubInterface(
-            self.transcription_interface, "TranscriptionInterface", self.tr("语音转录")
+            self.transcription_interface, "TranscriptionInterface", self.tr("转录")
         )
         self.addSubInterface(
             self.subtitle_optimization_interface,
             "SubtitleInterface",
-            self.tr("字幕编辑"),
+            self.tr("编辑"),
         )
         self.addSubInterface(
             self.video_synthesis_interface,
             "VideoSynthesisInterface",
-            self.tr("视频合成"),
+            self.tr("导出"),
         )
 
-        self.pivot.setMaximumWidth(560)
+        self.pivot.setMinimumWidth(520)
+        self.pivot.setMaximumWidth(600)
         self.vBoxLayout.addWidget(self.pivot, 0, Qt.AlignHCenter)
         self.vBoxLayout.addWidget(self.stackedWidget)
-        self.vBoxLayout.setContentsMargins(24, 16, 24, 24)
+        self.vBoxLayout.setContentsMargins(24, 10, 24, 20)
         self.vBoxLayout.setSpacing(18)
         self.task_creation_interface.stageRequested.connect(self.stackedWidget.setCurrentIndex)
 
@@ -74,8 +77,22 @@ class HomeInterface(QWidget):
             self.switch_to_video_synthesis
         )
 
+        self.video_synthesis_interface.finished.connect(self._finish_flow)
+        self.transcription_interface.failed.connect(self._finish_flow)
+        self.subtitle_optimization_interface.failed.connect(self._finish_flow)
+        self.video_synthesis_interface.failed.connect(self._finish_flow)
+
+    def _finish_flow(self):
+        self._current_task_id = None
+        self.task_creation_interface.set_busy(False)
+
     def switch_to_transcription(self, file_path):
+        if self.transcription_interface.is_processing or self.subtitle_optimization_interface._is_processing() or self.video_synthesis_interface._running:
+            InfoBar.warning("正在处理", "请等待当前任务完成。", parent=self, duration=3000)
+            return
+        self.task_creation_interface.set_busy(True)
         self._output_dir = cfg.output_dir.value
+        self._workflow_mode = cfg.workflow_mode.value
         # 流程开始，生成新的 task_id
         self._current_task_id = generate_task_id()
 
@@ -88,23 +105,29 @@ class HomeInterface(QWidget):
         self.pivot.setCurrentItem("TranscriptionInterface")
 
     def switch_to_subtitle_optimization(self, file_path, video_path):
+        self.task_creation_interface.set_busy(self._workflow_mode == "auto")
         # 继续使用同一个 task_id
         subtitle_task = TaskFactory.create_subtitle_task(
             file_path, video_path, need_next_task=True, task_id=self._current_task_id, output_dir=self._output_dir
         )
         self.subtitle_optimization_interface.set_task(subtitle_task)
-        self.subtitle_optimization_interface.process()
+        if self._workflow_mode == "auto":
+            self.subtitle_optimization_interface.process()
         self.stackedWidget.setCurrentWidget(self.subtitle_optimization_interface)
         self.pivot.setCurrentItem("SubtitleInterface")
 
     def switch_to_video_synthesis(self, video_path, subtitle_path):
-        # 继续使用同一个 task_id，流程结束后清空
+        self.task_creation_interface.set_busy(False)
+        if not cfg.need_video.value:
+            self._current_task_id = None
+            return
+        # 继续使用同一个 task_id
         synthesis_task = TaskFactory.create_synthesis_task(
             video_path, subtitle_path, need_next_task=True, task_id=self._current_task_id, output_dir=self._output_dir
         )
-        self._current_task_id = None  # 流程结束
         self.video_synthesis_interface.set_task(synthesis_task)
-        self.video_synthesis_interface.process()
+        if self._workflow_mode == "auto":
+            self.video_synthesis_interface.process()
         self.stackedWidget.setCurrentWidget(self.video_synthesis_interface)
         self.pivot.setCurrentItem("VideoSynthesisInterface")
 

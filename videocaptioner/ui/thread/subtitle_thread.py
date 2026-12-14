@@ -208,20 +208,6 @@ class SubtitleThread(QThread):
                 asr_data.remove_punctuation()
                 self.update_all.emit(asr_data.to_json())
 
-                # 保存翻译结果(单语、双语)
-                if self.task.need_next_task and self.task.video_path:
-                    for layout in SubtitleLayoutEnum:
-                        save_path = str(
-                            Path(self.task.output_path).parent
-                            / f"{Path(self.task.video_path).stem}-{layout.value}.srt"
-                        )
-                        asr_data.save(
-                            save_path=save_path,
-                            ass_style=subtitle_config.subtitle_style or "",
-                            layout=layout,
-                        )
-                        logger.info(f"翻译字幕保存到：{save_path}")
-
             # 5. 保存字幕
             asr_data.save(
                 save_path=self.task.output_path or "",
@@ -234,14 +220,14 @@ class SubtitleThread(QThread):
             if self.task.need_next_task and self.task.video_path:
                 # 保存srt/ass文件到视频目录（对于全流程任务）
                 save_srt_path = (
-                    Path(self.task.output_path).parent / f"{Path(self.task.video_path).stem}.srt"
+                    Path(self.task.output_path).with_suffix(".srt")
                 )
                 asr_data.to_srt(
                     save_path=str(save_srt_path),
                     layout=subtitle_config.subtitle_layout,
                 )
                 save_ass_path = (
-                    Path(self.task.output_path).parent / f"{Path(self.task.video_path).stem}.ass"
+                    Path(self.task.output_path).with_suffix(".ass")
                 )
                 asr_data.to_ass(
                     save_path=str(save_ass_path),

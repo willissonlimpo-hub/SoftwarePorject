@@ -3,6 +3,7 @@
 from pathlib import Path
 
 from videocaptioner.core.entities import TranscribeOutputFormatEnum
+from videocaptioner.core.utils.output_names import source_name
 
 
 def absolute_path(value):
@@ -12,7 +13,7 @@ def absolute_path(value):
 def result_directory(source, output_dir=None):
     from videocaptioner.ui.common.config import cfg
 
-    return Path(absolute_path(output_dir or cfg.output_dir.value)) / Path(source).stem
+    return Path(absolute_path(output_dir or cfg.output_dir.value)) / source_name(source)
 
 
 def transcription_outputs(task):
@@ -33,15 +34,7 @@ def transcription_outputs(task):
 
 
 def subtitle_outputs(task):
-    from videocaptioner.core.entities import SubtitleLayoutEnum
-
     paths = [str(task.output_path)]
     if task.need_next_task and task.video_path:
-        folder = Path(task.output_path).parent
-        name = Path(task.video_path).stem
-        paths.extend(str(folder / (name + ext)) for ext in (".srt", ".ass"))
-        if task.subtitle_config.need_translate:
-            paths.extend(
-                str(folder / f"{name}-{layout.value}.srt") for layout in SubtitleLayoutEnum
-            )
+        paths.extend(str(Path(task.output_path).with_suffix(ext)) for ext in (".srt", ".ass"))
     return list(dict.fromkeys(paths))

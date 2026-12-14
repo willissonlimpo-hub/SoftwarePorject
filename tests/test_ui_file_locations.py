@@ -32,12 +32,15 @@ def qapp():
 
 @pytest.fixture(autouse=True)
 def settings(tmp_path, monkeypatch):
+    from qfluentwidgets import qconfig
+    monkeypatch.setattr(qconfig, "save", lambda: None)
     values = {
         "output_dir": str(tmp_path / "结果 目录"),
         "need_split": False,
         "need_optimize": False,
         "need_translate": False,
         "need_video": True,
+        "soft_subtitle": False,
         "transcribe_output_format": TranscribeOutputFormatEnum.SRT,
     }
     for name, value in values.items():

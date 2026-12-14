@@ -9,13 +9,13 @@ from PyQt5.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
     QLabel,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 from qfluentwidgets import (
     FluentIcon,
     InfoBar,
-    InfoBarPosition,
     LineEdit,
     PrimaryPushButton,
     ProgressBar,
@@ -27,7 +27,6 @@ from videocaptioner.config import APPDATA_PATH
 from videocaptioner.core.constant import (
     INFOBAR_DURATION_ERROR,
     INFOBAR_DURATION_INFO,
-    INFOBAR_DURATION_SUCCESS,
     INFOBAR_DURATION_WARNING,
 )
 from videocaptioner.core.entities import (
@@ -35,6 +34,7 @@ from videocaptioner.core.entities import (
     SupportedVideoFormats,
     get_transcribe_model_display_name,
 )
+from videocaptioner.core.utils.platform_utils import get_available_transcribe_models
 from videocaptioner.ui.common.config import cfg
 from videocaptioner.ui.common.file_paths import (
     absolute_path,
@@ -43,6 +43,7 @@ from videocaptioner.ui.common.file_paths import (
 )
 from videocaptioner.ui.common.studio_theme import GlassPanel, label, studio_icon
 from videocaptioner.ui.components.file_location_panel import FileLocationPanel
+from videocaptioner.ui.components.option_controls import ConfigCheckBox, ConfigCombo, option_field
 from videocaptioner.ui.task_factory import TaskFactory
 from videocaptioner.ui.thread.video_download_thread import VideoDownloadThread
 from videocaptioner.ui.view.log_window import LogWindow
@@ -60,6 +61,7 @@ class TaskCreationInterface(QWidget):
         super().__init__(parent)
         self.task = None
         self.log_window = None
+        self._busy = False
 
         self.setObjectName("TaskCreationInterface")
         self.setAttribute(Qt.WA_StyledBackground, True)  # type: ignore
@@ -76,13 +78,13 @@ class TaskCreationInterface(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.content = QWidget()
-        self.content.setMaximumWidth(860)
         scroll.setAlignment(Qt.AlignHCenter)
         scroll.setWidget(self.content)
         outer.addWidget(scroll)
         self.main_layout = QVBoxLayout(self.content)
         self.main_layout.setContentsMargins(0, 0, 0, 0)
         self.main_layout.setSpacing(16)
+        self.main_layout.addStretch(1)
         self.setup_search_layout()
         self.locations = FileLocationPanel(self)
         self.main_layout.addWidget(self.locations)
@@ -94,46 +96,68 @@ class TaskCreationInterface(QWidget):
         cfg.need_video.valueChanged.connect(self.refresh_locations)
         self.setup_status_layout()
         self.setup_info_label()
+        self.main_layout.addStretch(1)
 
     def setup_search_layout(self):
-        self.main_layout.addSpacing(20)
-        self.upload_card = GlassPanel(self.content, radius=24)
-        self.upload_card.setMinimumHeight(360)
-        self.upload_card.setMaximumHeight(400)
+        self.upload_card = GlassPanel(self.content, radius=20)
         card_layout = QVBoxLayout(self.upload_card)
-        card_layout.setContentsMargins(24, 32, 24, 24)
+        card_layout.setContentsMargins(20, 20, 20, 20)
         card_layout.setSpacing(16)
+        self.upload_card.setMinimumHeight(184)
+        self.upload_card.setMaximumHeight(220)
+        self.upload_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         card_layout.addStretch(1)
+        heading = QHBoxLayout()
         self.drop_icon = QLabel(self.upload_card)
-        self.drop_icon.setObjectName("dropIcon")
-        self.drop_icon.setAlignment(Qt.AlignCenter)
-        self.drop_icon.setFixedSize(72, 72)
-        card_layout.addWidget(self.drop_icon, 0, Qt.AlignHCenter)
-        self.drop_label = label("导入音视频", "pageTitle")
-        self.drop_label.setAlignment(Qt.AlignCenter)
-        card_layout.addWidget(self.drop_label)
-        self.upload_desc = label("MP4 · MOV · MKV · MP3 · WAV", "caption")
-        self.upload_desc.setAlignment(Qt.AlignCenter)
-        card_layout.addWidget(self.upload_desc)
-        self.browse_button = PushButton(FluentIcon.FOLDER_ADD, "选择文件", self)
-        self.browse_button.setFixedHeight(40)
-        card_layout.addWidget(self.browse_button, 0, Qt.AlignHCenter)
-        card_layout.addStretch(1)
-        card_layout.addSpacing(16)
-        self.search_layout = QHBoxLayout()
-        self.search_layout.setSpacing(12)
+        self.drop_icon.setObjectName('dropIcon')
+        self.drop_icon.setFixedSize(36, 36)
+        heading.addStretch()
+        heading.addWidget(self.drop_icon)
+        self.drop_label = label('导入素材', 'cardTitle')
+        heading.addWidget(self.drop_label)
+        heading.addStretch()
+        self.browse_button = PushButton(FluentIcon.FOLDER_ADD, '选择文件', self)
+        card_layout.addLayout(heading)
         self.search_input = LineEdit(self)
-        self.search_input.setAccessibleName("文件路径或在线视频链接")
-        self.search_input.setPlaceholderText("文件路径或视频链接")
-        self.search_input.setFixedHeight(42)
+        self.search_input.setAccessibleName('文件路径或在线视频链接')
+        self.search_input.setPlaceholderText('拖入音视频，或粘贴文件路径 / 视频链接')
+        self.search_input.setToolTip('支持本地音视频和在线视频链接')
+        self.search_input.setFixedHeight(40)
         self.search_input.setClearButtonEnabled(True)
-        self.start_button = PrimaryPushButton(FluentIcon.PLAY, "开始处理", self)
-        self.start_button.setFixedHeight(42)
-        self.start_button.setEnabled(False)
-        self.search_layout.addWidget(self.search_input, 1)
-        self.search_layout.addWidget(self.start_button)
-        card_layout.addLayout(self.search_layout)
-        self.main_layout.addWidget(self.upload_card)
+        card_layout.addStretch(1)
+        source_row = QHBoxLayout()
+        source_row.setSpacing(10)
+        source_row.addWidget(self.search_input, 1)
+        source_row.addWidget(self.browse_button)
+        card_layout.addLayout(source_row)
+        self.main_layout.addWidget(self.upload_card, 1)
+        self.options_card = GlassPanel(self.content, radius=20)
+        options = QVBoxLayout(self.options_card)
+        options.setContentsMargins(20, 16, 20, 16)
+        options.setSpacing(16)
+        top = QHBoxLayout()
+        self.flow_mode = ConfigCombo(cfg.workflow_mode, [('逐步确认', 'review'), ('自动完成', 'auto')], self)
+        self.flow_mode.setToolTip('逐步确认：转录后编辑字幕，再导出。自动完成：连续执行全部步骤。')
+        self.output_mode = ConfigCombo(cfg.need_video, [('字幕视频', True), ('仅字幕文件', False)], self)
+        self.model_combo = ConfigCombo(cfg.transcribe_model, [(get_transcribe_model_display_name(m), m) for m in get_available_transcribe_models()], self)
+        for title, control in [('处理方式', self.flow_mode), ('最终输出', self.output_mode), ('识别引擎', self.model_combo)]:
+            top.addWidget(option_field(title, control), 1)
+        options.addLayout(top)
+        bottom = QHBoxLayout()
+        self.optimize_check = ConfigCheckBox('校正', cfg.need_optimize, self)
+        self.split_check = ConfigCheckBox('自动断句', cfg.need_split, self)
+        self.translate_check = ConfigCheckBox('翻译', cfg.need_translate, self)
+        for control in (self.optimize_check, self.split_check, self.translate_check):
+            bottom.addWidget(control)
+        self.language_combo = ConfigCombo(cfg.target_language, [(v.value, v) for v in cfg.target_language.validator.options], self)
+        self.language_combo.setAccessibleName('译文语言')
+        self.language_combo.setFixedWidth(150)
+        self.language_combo.setEnabled(cfg.need_translate.value)
+        cfg.need_translate.valueChanged.connect(self._sync_translation)
+        bottom.addWidget(self.language_combo)
+        bottom.addStretch()
+        options.addLayout(bottom)
+        self.main_layout.addWidget(self.options_card)
         self.refresh_theme()
 
     def setup_status_layout(self):
@@ -144,42 +168,33 @@ class TaskCreationInterface(QWidget):
         self.main_layout.addWidget(self.status_label)
         self.main_layout.addWidget(self.progress_bar)
 
+    def _sync_translation(self, enabled):
+        self.language_combo.setEnabled(enabled)
+
     def setup_info_label(self):
         bottom = QHBoxLayout()
-        bottom.setContentsMargins(8, 0, 8, 0)
-        bottom.setSpacing(16)
-        self.summary_values = []
-        for name in ["识别引擎", "字幕处理", "输出方式"]:
-            value = label("", "caption")
-            value.setToolTip(name)
-            self.summary_values.append(value)
-            bottom.addWidget(value)
-        self.refresh_summary()
-        bottom.addStretch(1)
-        self.settings_button = PushButton(FluentIcon.SETTING, "设置", self)
-        self.settings_button.clicked.connect(
-            lambda: self.window().switchTo(self.window().settingInterface)
-        )
+        self.settings_button = PushButton(FluentIcon.SETTING, '模型与服务', self)
+        self.settings_button.clicked.connect(self.open_settings)
         bottom.addWidget(self.settings_button)
-        self.log_button = PushButton(FluentIcon.DOCUMENT, "运行日志", self)
+        self.log_button = PushButton(FluentIcon.DOCUMENT, '日志', self)
         bottom.addWidget(self.log_button)
+        bottom.addStretch()
+        self.start_button = PrimaryPushButton(FluentIcon.PLAY, '开始转录', self)
+        self.start_button.setFixedHeight(40)
+        self.start_button.setMinimumWidth(144)
+        self.start_button.setEnabled(False)
+        bottom.addWidget(self.start_button)
         self.main_layout.addLayout(bottom)
-        self.main_layout.addStretch(1)
+        self.refresh_summary()
+
+    def open_settings(self):
+        window = self.window()
+        window.settingInterface.show_section('services')
+        window.switchTo(window.settingInterface)
 
     def refresh_summary(self, *args):
-        self.summary_values[0].setText(
-            get_transcribe_model_display_name(cfg.transcribe_model.value)
-        )
-        processing = []
-        if cfg.need_optimize.value:
-            processing.append("智能优化")
-        if cfg.need_translate.value:
-            processing.append("翻译")
-        if cfg.need_split.value:
-            processing.append("自动断句")
-        self.summary_values[1].setText(" · ".join(processing) or "保留原始字幕")
-        output = "软字幕视频" if cfg.soft_subtitle.value else "字幕压制视频"
-        self.summary_values[2].setText(output if cfg.need_video.value else "仅导出字幕")
+        if hasattr(self, 'start_button'):
+            self.start_button.setText('开始转录' if cfg.workflow_mode.value == 'review' else '开始处理')
 
     def setup_signals(self):
         for item in [
@@ -192,6 +207,7 @@ class TaskCreationInterface(QWidget):
         ]:
             item.valueChanged.connect(self.refresh_summary)
         self.browse_button.clicked.connect(self.choose_media_file)
+        cfg.workflow_mode.valueChanged.connect(self.refresh_summary)
         self.start_button.clicked.connect(self.on_start_clicked)
         self.search_input.returnPressed.connect(self.on_start_clicked)
         self.search_input.textChanged.connect(self.on_search_input_changed)
@@ -210,17 +226,28 @@ class TaskCreationInterface(QWidget):
         if file_path:
             self.search_input.setText(file_path)
 
+    def set_busy(self, running):
+        self._busy = running
+        for control in (self.search_input, self.browse_button, self.options_card):
+            control.setEnabled(not running)
+        self.locations.set_busy(running)
+        self.on_search_input_changed()
+
     def on_start_clicked(self):
-        if self.search_input.text().strip():
+        if not self._busy and self.search_input.text().strip():
             self.process()
 
     def on_search_input_changed(self):
         self.refresh_locations()
-        source = self.search_input.text().strip()
-        self.start_button.setEnabled(bool(source))
-        self.drop_label.setText(
-            os.path.basename(source) if os.path.isfile(source) else "导入音视频"
-        )
+        source = self.search_input.text().strip().strip('"')
+        self.start_button.setEnabled(not self._busy and (os.path.isfile(source) or self._is_valid_url(source)))
+        self.drop_label.setText('已选择素材' if os.path.isfile(source) else '导入素材')
+        self.drop_label.setToolTip(os.path.basename(source) if os.path.isfile(source) else '')
+        audio = os.path.isfile(source) and source.lower().endswith(tuple('.' + f.value for f in SupportedAudioFormats))
+        self.output_mode.setEnabled(not audio)
+        self.output_mode.setToolTip('音频仅输出字幕文件' if audio else '')
+        if audio:
+            cfg.set(cfg.need_video, False)
 
     def refresh_locations(self, *args):
         source = self.search_input.text().strip().strip('"')
@@ -237,7 +264,7 @@ class TaskCreationInterface(QWidget):
             self.locations.set_outputs([], note=f"结果保存目录：{absolute_path(cfg.output_dir.value)}。在线视频下载到：{absolute_path(cfg.work_dir.value)}；下载后显示具体文件名。")
 
     def refresh_theme(self):
-        self.drop_icon.setPixmap(studio_icon(FluentIcon.VIDEO, size=72).pixmap(72, 72))
+        self.drop_icon.setPixmap(studio_icon(FluentIcon.VIDEO, size=32).pixmap(32, 32))
 
     def _set_drag_active(self, active):
         self.upload_card.setProperty("dragActive", active)
@@ -258,6 +285,8 @@ class TaskCreationInterface(QWidget):
 
     def dropEvent(self, event):
         self._set_drag_active(False)
+        if self._busy:
+            return
         files = [u.toLocalFile() for u in event.mimeData().urls()]
         for file_path in files:
             if not os.path.isfile(file_path):
@@ -285,7 +314,7 @@ class TaskCreationInterface(QWidget):
                 )
 
     def create_task(self):
-        search_input = self.search_input.text().strip()
+        search_input = self.search_input.text().strip().strip('"').strip('"')
         if os.path.isfile(search_input):
             self._process_file(search_input)
         elif self._is_valid_url(search_input):
@@ -309,6 +338,9 @@ class TaskCreationInterface(QWidget):
         self.finished.emit(file_path)
 
     def _process_url(self, url):
+        if self._busy:
+            return
+        self.set_busy(True)
         # 检测 cookies.txt 文件
         cookiefile_path = APPDATA_PATH / "cookies.txt"
         if not cookiefile_path.exists():
@@ -334,24 +366,14 @@ class TaskCreationInterface(QWidget):
         )
 
     def on_video_download_finished(self, video_file_path):
-        """视频下载完成的回调函数"""
+        self.set_busy(False)
+        self.progress_bar.hide()
+        self.status_label.hide()
         if video_file_path:
             self.search_input.setText(absolute_path(video_file_path))
             self.finished.emit(video_file_path)
-            InfoBar.success(
-                self.tr("下载成功"),
-                self.tr("视频下载完成，开始自动处理..."),
-                duration=INFOBAR_DURATION_SUCCESS,
-                position=InfoBarPosition.BOTTOM,
-                parent=self.parent(),
-            )
         else:
-            InfoBar.error(
-                self.tr("错误"),
-                self.tr("视频下载失败"),
-                duration=INFOBAR_DURATION_ERROR,
-                parent=self,
-            )
+            self.on_create_task_error('视频下载失败')
 
     def on_create_task_progress(self, value, status):
         self.progress_bar.show()
@@ -360,6 +382,9 @@ class TaskCreationInterface(QWidget):
         self.status_label.setText(status)
 
     def on_create_task_error(self, error):
+        self.set_busy(False)
+        self.progress_bar.hide()
+        self.status_label.hide()
         InfoBar.error(
             self.tr("错误"),
             self.tr(error),

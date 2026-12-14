@@ -337,15 +337,17 @@ class BatchProcessThread(QThread):
             self.task_progress.emit(batch_task.file_path, progress_value, message)
 
     def stop_task(self, file_path: str):
-        if file_path in self.current_tasks:
-            task = self.current_tasks[file_path]
-            if task.current_thread:
-                if hasattr(task.current_thread, "stop"):
-                    task.current_thread.stop()  # type: ignore
-            del self.current_tasks[file_path]
-            # 从队列中移除任务
-            with self.task_queue.mutex:
-                self.task_queue.queue.clear()
+        # Only queued work can be withdrawn; active engines have no common cancellation API.
+        with self.task_queue.mutex:
+            task = self.current_tasks.get(file_path)
+            if task is None or task.status != BatchTaskStatus.WAITING:
+                return False
+            if task not in self.task_queue.queue:
+                return False
+            self.task_queue.queue.remove(task)
+            self.task_queue.unfinished_tasks -= 1
+            self.current_tasks.pop(file_path, None)
+            return True
 
     def stop_all(self):
         self.is_running = False

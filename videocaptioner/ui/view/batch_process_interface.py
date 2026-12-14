@@ -28,8 +28,6 @@ from qfluentwidgets import (
 )
 
 from videocaptioner.core.constant import (
-    INFOBAR_DURATION_INFO,
-    INFOBAR_DURATION_SUCCESS,
     INFOBAR_DURATION_WARNING,
 )
 from videocaptioner.core.entities import (
@@ -64,6 +62,8 @@ class BatchProcessInterface(QWidget):
 
         self.init_ui()
         self.setup_connections()
+        self._task_type = self.task_type_combo.currentText()
+        self.update_controls()
 
     def init_ui(self):
         # 创建主布局
@@ -115,8 +115,9 @@ class BatchProcessInterface(QWidget):
 
         self.task_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Interactive)
         self.task_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.Interactive)
+        self.task_table.setColumnHidden(3, True)
         self.task_table.setColumnWidth(3, 220)
-        self.task_table.setColumnWidth(4, 300)
+        self.task_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.Stretch)
         self.task_table.setSelectionBehavior(QTableWidget.SelectRows)
         self.task_table.itemSelectionChanged.connect(self.show_selected_locations)
 
@@ -239,8 +240,8 @@ class BatchProcessInterface(QWidget):
         # 对有效文件按文件名排序
         valid_files.sort(key=lambda x: os.path.basename(x).lower())
 
-        # 如果表格为空，自动检测文件类型并设置任务类型
-        if self.task_table.rowCount() == 0 and self.task_type_combo.currentIndex() == 0:
+        # 空队列按首个文件识别任务类型。
+        if self.task_table.rowCount() == 0:
             first_file = valid_files[0].lower()
             is_subtitle = any(
                 first_file.endswith(f".{fmt.value}") for fmt in SupportedSubtitleFormats
@@ -375,6 +376,7 @@ class BatchProcessInterface(QWidget):
         self._set_output_item(row, self.preview_outputs(file_path))
         self.task_table.setCurrentCell(row, 0)
         self.show_selected_locations()
+        self.update_controls()
 
     def show_context_menu(self, pos):
         row = self.task_table.rowAt(pos.y())
@@ -385,20 +387,27 @@ class BatchProcessInterface(QWidget):
         file_path = self.task_table.item(row, 0).toolTip()
         status = self.task_table.item(row, 2).text()
 
-        start_action = Action(FIF.PLAY, "开始")
+        start_action = Action(FIF.PLAY, "重试" if status == str(BatchTaskStatus.FAILED) else "开始")
         start_action.triggered.connect(lambda: self.start_task(file_path))
         menu.addAction(start_action)
 
-        cancel_action = Action(FIF.CLOSE, "取消")
+        cancel_action = Action(FIF.CLOSE, "取消排队")
         cancel_action.triggered.connect(lambda: self.cancel_task(file_path))
+        task = self.batch_thread.current_tasks.get(file_path)
+        active = bool(task and task.status in (BatchTaskStatus.RUNNING, BatchTaskStatus.WAITING))
+        cancel_action.setEnabled(bool(task and task.status == BatchTaskStatus.WAITING))
         menu.addAction(cancel_action)
+        remove_action = Action(FIF.DELETE, "移除")
+        remove_action.setEnabled(not active)
+        remove_action.triggered.connect(lambda: self.remove_task(file_path))
+        menu.addAction(remove_action)
 
         menu.addSeparator()
         open_folder_action = Action(FIF.FOLDER, "打开输出文件夹")
         open_folder_action.triggered.connect(lambda: self.open_output_folder(file_path))
         menu.addAction(open_folder_action)
 
-        if status != str(BatchTaskStatus.WAITING):
+        if status not in (str(BatchTaskStatus.WAITING), str(BatchTaskStatus.FAILED)):
             start_action.setEnabled(False)
 
         menu.exec_(self.task_table.viewport().mapToGlobal(pos))
@@ -429,6 +438,8 @@ class BatchProcessInterface(QWidget):
                 status_item.setToolTip(error)
                 break
 
+        self.update_controls()
+
     def on_task_completed(self, file_path: str):
         for row in range(self.task_table.rowCount()):
             if self.task_table.item(row, 0).toolTip() == file_path:
@@ -436,92 +447,78 @@ class BatchProcessInterface(QWidget):
                 self.task_table.item(row, 2).setForeground(QColor(colors()["success"]))
                 break
 
+        self.update_controls()
+
     def start_all_tasks(self):
-        # 检查是否有任务
-        if self.task_table.rowCount() == 0:
-            InfoBar.warning(
-                title="无任务",
-                content="请先添加需要处理的文件",
-                duration=INFOBAR_DURATION_WARNING,
-                position=InfoBarPosition.TOP,
-                parent=self,
-            )
+        waiting = [self.task_table.item(row, 0).toolTip() for row in range(self.task_table.rowCount()) if self.task_table.item(row, 2).text() == str(BatchTaskStatus.WAITING)]
+        for source in waiting:
+            self.start_task(source)
+
+    def start_task(self, file_path):
+        for row in range(self.task_table.rowCount()):
+            if self.task_table.item(row, 0).toolTip() != file_path:
+                continue
+            status = self.task_table.item(row, 2)
+            if status.text() not in (str(BatchTaskStatus.WAITING), str(BatchTaskStatus.FAILED)):
+                return
+            status.setText('排队中')
+            self.update_controls()
+            self.batch_thread.add_task(BatchTask(file_path, BatchTaskType(self.task_type_combo.currentText())))
             return
 
-        # 检查是否有等待处理的任务
-        waiting_tasks = 0
+    def remove_task(self, file_path):
         for row in range(self.task_table.rowCount()):
-            if self.task_table.item(row, 2).text() == str(BatchTaskStatus.WAITING):
-                waiting_tasks += 1
-
-        if waiting_tasks == 0:
-            InfoBar.warning(
-                title="无待处理任务",
-                content="所有任务已经在处理或已完成",
-                duration=INFOBAR_DURATION_WARNING,
-                position=InfoBarPosition.TOP,
-                parent=self,
-            )
-            return
-
-        # 显示开始处理的提示
-        InfoBar.success(
-            title=self.tr("开始处理"),
-            content=f"开始处理 {waiting_tasks} 个任务",
-            duration=INFOBAR_DURATION_SUCCESS,
-            position=InfoBarPosition.TOP,
-            parent=self,
-        )
-        # 开始处理任务
-        for row in range(self.task_table.rowCount()):
-            file_path = self.task_table.item(row, 0).toolTip()
-            status = self.task_table.item(row, 2).text()
-            if status == str(BatchTaskStatus.WAITING):
-                task_type = BatchTaskType(self.task_type_combo.currentText())
-                batch_task = BatchTask(file_path, task_type)
-                self.batch_thread.add_task(batch_task)
-
-    def start_task(self, file_path: str):
-        # 显示开始处理的提示
-        file_name = os.path.basename(file_path)
-        InfoBar.success(
-            title=self.tr("开始处理"),
-            content=f"开始处理文件：{file_name}",
-            duration=INFOBAR_DURATION_SUCCESS,
-            position=InfoBarPosition.TOP,
-            parent=self,
-        )
-
-        # 创建并添加单个任务
-        task_type = BatchTaskType(self.task_type_combo.currentText())
-        batch_task = BatchTask(file_path, task_type)
-        self.batch_thread.add_task(batch_task)
+            if self.task_table.item(row, 0).toolTip() == file_path:
+                self.task_table.removeRow(row)
+                break
+        self.show_selected_locations()
+        self.update_controls()
 
     def cancel_task(self, file_path: str):
-        self.batch_thread.stop_task(file_path)
+        if not self.batch_thread.stop_task(file_path):
+            return
         # 从表格中移除任务
         for row in range(self.task_table.rowCount()):
             if self.task_table.item(row, 0).toolTip() == file_path:
                 self.task_table.removeRow(row)
                 break
 
-    def clear_tasks(self):
-        self.batch_thread.stop_all()
-        self.task_table.setRowCount(0)
+        self.show_selected_locations()
+        self.update_controls()
 
-    def on_task_type_changed(self, task_type: str):
-        # 显示任务类型说明
-        description = self.task_type_descriptions.get(task_type, "")
-        if description:
-            InfoBar.info(
-                title=task_type,
-                content=description,
-                duration=INFOBAR_DURATION_INFO,
-                position=InfoBarPosition.BOTTOM,
-                parent=self,
-            )
-        # 清空当前任务列表
-        self.clear_tasks()
+    def clear_tasks(self):
+        if self._has_active_tasks():
+            return
+        self.batch_thread.current_tasks.clear()
+        self.task_table.setRowCount(0)
+        self.show_selected_locations()
+        self.update_controls()
+
+    def _has_active_tasks(self):
+        return any(task.status in (BatchTaskStatus.RUNNING, BatchTaskStatus.WAITING) for task in self.batch_thread.current_tasks.values()) or any(self.task_table.item(row, 2).text() in ('排队中', str(BatchTaskStatus.RUNNING)) for row in range(self.task_table.rowCount()))
+
+    def update_controls(self):
+        active = self._has_active_tasks()
+        waiting = sum(self.task_table.item(row, 2).text() == str(BatchTaskStatus.WAITING) for row in range(self.task_table.rowCount()))
+        self.task_type_combo.setEnabled(not active)
+        self.clear_btn.setEnabled(self.task_table.rowCount() > 0 and not active)
+        self.start_all_btn.setEnabled(waiting > 0)
+        self.start_all_btn.setText('开始处理' + (f' ({waiting})' if waiting else ''))
+        self.task_type_combo.setToolTip(self.task_type_descriptions.get(self.task_type_combo.currentText(), ''))
+        self.empty_state.setVisible(self.task_table.rowCount() == 0)
+
+    def on_task_type_changed(self, task_type):
+        waiting = [self.task_table.item(row, 0).toolTip() for row in range(self.task_table.rowCount()) if self.task_table.item(row, 2).text() == str(BatchTaskStatus.WAITING)]
+        compatible = len(self.filter_files(waiting, BatchTaskType(task_type))) == len(waiting)
+        if self._has_active_tasks() or not compatible:
+            self.task_type_combo.blockSignals(True)
+            self.task_type_combo.setCurrentText(self._task_type)
+            self.task_type_combo.blockSignals(False)
+            InfoBar.warning('无法切换类型', '请先完成当前任务或移除不兼容的文件。', parent=self, duration=3500)
+            return
+        self._task_type = task_type
+        self.refresh_pending_locations()
+        self.update_controls()
 
     def closeEvent(self, event):
         self.batch_thread.stop_all()

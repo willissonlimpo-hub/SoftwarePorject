@@ -2,7 +2,7 @@ import datetime
 from pathlib import Path
 from typing import Optional
 
-from videocaptioner.config import APP_DISPLAY_NAME, MODEL_PATH
+from videocaptioner.config import MODEL_PATH
 from videocaptioner.core.entities import (
     LANGUAGES,
     FullProcessTask,
@@ -15,6 +15,7 @@ from videocaptioner.core.entities import (
     TranscribeTask,
     TranscriptAndSubtitleTask,
 )
+from videocaptioner.core.utils.output_names import source_name, subtitle_name
 from videocaptioner.ui.common.config import cfg
 from videocaptioner.ui.common.file_paths import absolute_path, result_directory
 
@@ -57,7 +58,7 @@ class TaskFactory:
     ) -> TranscribeTask:
         """创建转录任务"""
         file_path = absolute_path(file_path)
-        file_name = Path(file_path).stem
+        file_name = source_name(file_path)
         folder = result_directory(file_path, output_dir)
 
         # 构建输出路径
@@ -65,11 +66,11 @@ class TaskFactory:
             need_word_time_stamp = cfg.need_split.value
             output_path = str(
                 folder
-                / f"【原始字幕】{file_name}-{cfg.transcribe_model.value.value}-{cfg.transcribe_language.value.value}.srt"
+                / f"{file_name}_转录原文.srt"
             )
         else:
             need_word_time_stamp = False
-            output_path = str(folder / f"{file_name}.{cfg.transcribe_output_format.value.value.lower() if cfg.transcribe_output_format.value.value != 'All' else 'srt'}")
+            output_path = str(folder / f"{file_name}_转录原文.{cfg.transcribe_output_format.value.value.lower() if cfg.transcribe_output_format.value.value != 'All' else 'srt'}")
 
         config = TranscribeConfig(
             transcribe_model=cfg.transcribe_model.value,
@@ -119,22 +120,12 @@ class TaskFactory:
         file_path = absolute_path(file_path)
         folder = (result_directory(video_path, output_dir) if video_path else
                   result_directory(file_path, output_dir))
-        output_name = (
-            Path(file_path).stem.replace("【原始字幕】", "").replace("【下载字幕】", "")
-        )
-        # 只在需要翻译时添加翻译服务后缀
-        suffix = (
-            f"-{cfg.translator_service.value.value}" if cfg.need_translate.value else ""
-        )
-
-        if need_next_task:
-            output_path = str(
-                folder / f"【样式字幕】{output_name}{suffix}.ass"
-            )
-        else:
-            output_path = str(
-                folder / f"【字幕】{output_name}{suffix}.srt"
-            )
+        output_name = subtitle_name(video_path or file_path, cfg.subtitle_layout.value,
+                                    cfg.target_language.value, cfg.need_translate.value)
+        extension = ".ass" if need_next_task else ".srt"
+        output_path = str(folder / (output_name + extension))
+        if Path(output_path) == Path(file_path):
+            output_path = str(folder / (output_name + "_修订" + extension))
 
         # 根据当前选择的LLM服务获取对应的配置
         current_service = cfg.llm_service.value
@@ -219,14 +210,16 @@ class TaskFactory:
         output_dir: Optional[str] = None,
     ) -> SynthesisTask:
         """创建视频合成任务"""
-        video_path = absolute_path(video_path)
+        video_path = absolute_path(video_path) if video_path else ""
         subtitle_path = absolute_path(subtitle_path)
-        output_path = str(
-            result_directory(video_path, output_dir) / f"【{APP_DISPLAY_NAME}】{Path(video_path).stem}.mp4"
+        mode = "软字幕" if cfg.soft_subtitle.value else (
+            "压制字幕-圆角背景" if cfg.subtitle_render_mode.value.value == "圆角背景" else "压制字幕-ASS"
         )
+        output_path = str(result_directory(video_path or subtitle_path, output_dir)
+                          / f"{source_name(video_path or subtitle_path)}_视频_{mode}.mp4")
 
         # 只有启用样式时才传入样式配置
-        use_style = cfg.use_subtitle_style.value
+        use_style = cfg.use_subtitle_style.value or not cfg.soft_subtitle.value
         config = SynthesisConfig(
             need_video=cfg.need_video.value,
             soft_subtitle=cfg.soft_subtitle.value,
