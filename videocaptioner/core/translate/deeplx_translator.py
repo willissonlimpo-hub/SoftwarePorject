@@ -5,7 +5,7 @@ from typing import Callable, List, Optional
 
 import requests
 
-from videocaptioner.core.translate.base import BaseTranslator, SubtitleProcessData, logger
+from videocaptioner.core.translate.base import BaseTranslator, SubtitleProcessData
 from videocaptioner.core.translate.types import TargetLanguage, get_language_code
 from videocaptioner.core.utils.cache import generate_cache_key
 
@@ -29,7 +29,7 @@ class DeepLXTranslator(BaseTranslator):
         )
         self.timeout = timeout
         self.session = requests.Session()
-        self.endpoint = os.getenv("DEEPLX_ENDPOINT", "https://api.deeplx.org/translate")
+        self.endpoint = os.getenv("DEEPLX_ENDPOINT") or "https://api.deeplx.org/translate"
 
     def _translate_chunk(
         self, subtitle_chunk: List[SubtitleProcessData]
@@ -38,20 +38,24 @@ class DeepLXTranslator(BaseTranslator):
         target_lang = get_language_code(self.target_language, "deeplx")
 
         for data in subtitle_chunk:
-            try:
-                response = self.session.post(
-                    self.endpoint,
-                    json={
-                        "text": data.original_text,
-                        "source_lang": "auto",
-                        "target_lang": target_lang,
-                    },
-                    timeout=self.timeout,
+            response = self.session.post(
+                self.endpoint,
+                json={
+                    "text": data.original_text,
+                    "source_lang": "auto",
+                    "target_lang": target_lang,
+                },
+                timeout=self.timeout,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            translated = payload.get("data") if isinstance(payload, dict) else None
+            if not isinstance(translated, str) or not translated.strip():
+                snippet = response.text[:200].strip()
+                raise RuntimeError(
+                    f"DeepLX translation failed for segment {data.index}: {snippet}"
                 )
-                response.raise_for_status()
-                data.translated_text = response.json()["data"]
-            except Exception as e:
-                logger.error(f"DeepLXTranslation failed {data.index}: {str(e)}")
+            data.translated_text = translated
 
         return subtitle_chunk
 

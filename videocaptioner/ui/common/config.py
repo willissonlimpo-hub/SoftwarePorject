@@ -36,6 +36,16 @@ from videocaptioner.core.translate.types import TargetLanguage
 from videocaptioner.core.utils.platform_utils import get_available_transcribe_models
 
 
+class TranslatorServiceSerializer(EnumSerializer):
+    """容忍历史遗留的翻译服务值（如已移除的“微软翻译”），统一回退到谷歌翻译"""
+
+    def deserialize(self, value):
+        try:
+            return super().deserialize(value)
+        except (ValueError, KeyError):
+            return TranslatorServiceEnum.GOOGLE
+
+
 class Language(Enum):
     """软件语言"""
 
@@ -129,9 +139,9 @@ class Config(QConfig):
     translator_service = OptionsConfigItem(
         "Translate",
         "TranslatorServiceEnum",
-        TranslatorServiceEnum.BING,
+        TranslatorServiceEnum.GOOGLE,
         OptionsValidator(TranslatorServiceEnum),
-        EnumSerializer(TranslatorServiceEnum),
+        TranslatorServiceSerializer(TranslatorServiceEnum),
     )
     need_reflect_translate = ConfigItem(
         "Translate", "NeedReflectTranslate", False, BoolValidator()

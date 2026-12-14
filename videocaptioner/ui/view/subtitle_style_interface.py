@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Optional, Tuple
 
 from PIL import ImageFont
-from PyQt5.QtCore import Qt, QThread, pyqtSignal
+from PyQt5.QtCore import Qt, QThread, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QFontDatabase
 from PyQt5.QtWidgets import QFileDialog, QHBoxLayout, QVBoxLayout, QWidget
 from qfluentwidgets import (
@@ -151,6 +151,14 @@ class SubtitleStyleInterface(QWidget):
 
         # 控制是否触发样式变更回调（加载样式时禁用）
         self._loading_style = False
+
+        # 预览线程管理：持有在跑线程的引用，防止其运行中被回收导致
+        # "QThread: Destroyed while thread is still running"
+        self.preview_thread = None
+        self._preview_threads = set()
+        self._preview_timer = QTimer(self)
+        self._preview_timer.setSingleShot(True)
+        self._preview_timer.timeout.connect(self._doUpdatePreview)
 
         # 设置初始值,加载样式
         self.__setValues()
@@ -710,8 +718,8 @@ class SubtitleStyleInterface(QWidget):
         signalBus.subtitle_render_mode_changed.emit(mode_text)
         signalBus.subtitle_render_mode_changed.connect(self.on_render_mode_changed_external)
         self._updateVisibleGroups()
+        # _refreshStyleList() 内部经 loadStyle() 已触发一次预览更新，避免重复
         self._refreshStyleList()
-        self.updatePreview()
 
     def onRoundedBgSettingChanged(self):
         """圆角背景设置变更"""
@@ -903,7 +911,11 @@ class SubtitleStyleInterface(QWidget):
         return f"[V4+ Styles]\n{style_format}\n{primary_style}\n{secondary_style}"
 
     def updatePreview(self):
-        """更新预览图片"""
+        """安排一次预览更新（合并短时间内的连续调用，避免频繁创建线程）"""
+        self._preview_timer.start(80)
+
+    def _doUpdatePreview(self):
+        """实际生成预览图片"""
         # 获取预览文本
         main_text, sub_text = PERVIEW_TEXTS[self.previewTextCard.comboBox.currentText()]
 
@@ -952,7 +964,7 @@ class SubtitleStyleInterface(QWidget):
                 letter_spacing=self.roundedLetterSpacingCard.spinBox.value(),
             )
 
-            self.preview_thread = RoundedBgPreviewThread(
+            thread = RoundedBgPreviewThread(
                 preview_text=(main_text, sub_text),
                 style=style,
                 bg_image_path=str(path),
@@ -960,19 +972,50 @@ class SubtitleStyleInterface(QWidget):
         else:
             # ASS 样式模式（样式720P基准，由渲染层自动缩放）
             style_str = self.generateAssStyles()
-            self.preview_thread = AssPreviewThread(
+            thread = AssPreviewThread(
                 preview_text=(main_text, sub_text),
                 style_str=style_str,
                 bg_image_path=str(path),
             )
 
-        self.preview_thread.previewReady.connect(self.onPreviewReady)
-        self.preview_thread.start()
+        # 持有引用直到线程结束，防止 QThread 在运行中被回收销毁。
+        # previewReady/finished 均连接到 self 的方法，以队列方式回到主线程执行。
+        thread.previewReady.connect(self.onPreviewReady)
+        thread.finished.connect(self._on_preview_thread_finished)
+        self._preview_threads.add(thread)
+        self.preview_thread = thread
+        thread.start()
 
     def onPreviewReady(self, preview_path):
-        """预览图片生成完成的回调"""
+        """预览图片生成完成的回调（忽略过期线程的结果）"""
+        sender = self.sender()
+        if sender is not None and sender is not self.preview_thread:
+            return
         self.previewImage.setImage(preview_path)
         self.updatePreviewImage()
+
+    def _on_preview_thread_finished(self):
+        """线程结束后释放资源，并清除当前线程引用"""
+        thread = self.sender()
+        if thread is None:
+            return
+        self._preview_threads.discard(thread)
+        if self.preview_thread is thread:
+            self.preview_thread = None
+        thread.deleteLater()
+
+    def closeEvent(self, event):
+        """关闭时等待预览线程结束，避免线程运行中被销毁"""
+        for thread in list(self._preview_threads):
+            try:
+                thread.finished.disconnect(self._on_preview_thread_finished)
+            except (TypeError, RuntimeError):
+                pass
+            if thread.isRunning():
+                thread.wait()
+            thread.deleteLater()
+        self._preview_threads.clear()
+        super().closeEvent(event)
 
     def updatePreviewImage(self):
         """更新预览图片"""

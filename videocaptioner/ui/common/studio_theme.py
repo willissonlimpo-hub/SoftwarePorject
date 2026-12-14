@@ -45,10 +45,12 @@ from qfluentwidgets import (
     SettingCardGroup,
     TableView,
     TableWidget,
+    Theme,
     TransparentDropDownPushButton,
     isDarkTheme,
     setCustomStyleSheet,
 )
+from qfluentwidgets.common.icon import FluentIconBase, Icon, drawIcon
 from qfluentwidgets.common.style_sheet import CustomStyleSheet, addStyleSheet
 
 from videocaptioner.config import RESOURCE_PATH
@@ -378,6 +380,40 @@ class GlassSurfaceFilter(QObject):
         return super().eventFilter(obj, event)
 
 
+def _paint_primary_toggle_content(button, painter):
+    painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+    painter.setPen(QColor("#ffffff"))
+    style = button.toolButtonStyle()
+    width, height = button.width(), button.height()
+    text = button.text()
+    iw, ih = button.iconSize().width(), button.iconSize().height()
+    icon = getattr(button, "_icon", None)
+    if isinstance(icon, FluentIconBase):
+        icon = icon.icon(Theme.DARK)
+    elif isinstance(icon, Icon):
+        icon = icon.fluentIcon.icon(Theme.DARK)
+    if style == Qt.ToolButtonTextOnly:
+        painter.drawText(button.rect(), Qt.AlignCenter, text)
+        return
+    if style == Qt.ToolButtonTextBesideIcon:
+        icon_rect = QRectF(11, (height - ih) / 2, iw, ih)
+        label_rect = QRectF(26, 0, width - 26, height)
+        alignment = Qt.AlignCenter
+    elif style == Qt.ToolButtonTextUnderIcon:
+        icon_rect = QRectF((width - iw) / 2, 9, iw, ih)
+        label_rect = QRectF(0, ih + 13, width, height - ih - 13)
+        alignment = Qt.AlignHCenter | Qt.AlignTop
+    else:
+        icon_rect = QRectF((width - iw) / 2, (height - ih) / 2, iw, ih)
+        label_rect = None
+        alignment = Qt.AlignCenter
+    if icon is not None:
+        drawIcon(icon, painter, icon_rect)
+    if text and label_rect is not None:
+        painter.setPen(QColor("#ffffff"))
+        painter.drawText(label_rect, alignment, text)
+
+
 class GlassButtonFilter(QObject):
     """Give frosted buttons a raised face and a soft, state-aware shadow."""
 
@@ -394,6 +430,7 @@ class GlassButtonFilter(QObject):
             hovered = obj.underMouse() and enabled
             primary = isinstance(obj, PrimaryPushButton) and enabled
             selected = obj.isChecked() and enabled
+            accent_checked = bool(obj.property("studioPrimaryChecked")) and selected
             shadow = obj.graphicsEffect()
             if isinstance(shadow, QGraphicsDropShadowEffect):
                 blur = 10 if pressed else 24 if hovered else 20
@@ -413,7 +450,7 @@ class GlassButtonFilter(QObject):
             paint_glass(obj, painter, radius, tint=veil, draw_edge=False)
             rect = QRectF(obj.rect()).adjusted(1, 1, -1, -1)
             face = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-            if primary:
+            if primary or accent_checked:
                 face.setColorAt(0, QColor(colors()["accentHover" if pressed else "accent"]))
                 face.setColorAt(1, QColor(colors()["accentHover"]))
             elif selected or pressed:
@@ -441,6 +478,10 @@ class GlassButtonFilter(QObject):
             if obj.hasFocus():
                 painter.setPen(QPen(QColor(colors()["focus"]), 1.5))
                 painter.drawRoundedRect(rect, radius, radius)
+            if accent_checked:
+                _paint_primary_toggle_content(obj, painter)
+                painter.end()
+                return True
             painter.end()
         return super().eventFilter(obj, event)
 

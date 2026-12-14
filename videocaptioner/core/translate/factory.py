@@ -3,10 +3,10 @@
 from typing import Callable, Optional
 
 from videocaptioner.core.translate.base import BaseTranslator
-from videocaptioner.core.translate.bing_translator import BingTranslator
 from videocaptioner.core.translate.deeplx_translator import DeepLXTranslator
 from videocaptioner.core.translate.google_translator import GoogleTranslator
 from videocaptioner.core.translate.llm_translator import LLMTranslator
+from videocaptioner.core.translate.mymemory_translator import MyMemoryTranslator
 from videocaptioner.core.translate.types import TargetLanguage, TranslatorType
 from videocaptioner.core.utils.logger import setup_logger
 
@@ -52,12 +52,13 @@ class TranslatorFactory:
                     timeout=20,
                     update_callback=update_callback,
                 )
-            elif translator_type == TranslatorType.BING:
-                batch_num = 10
-                return BingTranslator(
+            elif translator_type == TranslatorType.MYMEMORY:
+                batch_num = 5
+                return MyMemoryTranslator(
                     thread_num=thread_num,
                     batch_num=batch_num,
                     target_language=target_language,
+                    timeout=15,
                     update_callback=update_callback,
                 )
             elif translator_type == TranslatorType.DEEPLX:

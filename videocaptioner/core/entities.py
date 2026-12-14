@@ -123,13 +123,38 @@ class TranscribeModelEnum(Enum):
     WHISPER_CPP = "WhisperCpp"
 
 
+TRANSCRIBE_MODEL_DISPLAY_NAMES = {
+    TranscribeModelEnum.BIJIAN: "Bcut 接口",
+    TranscribeModelEnum.JIANYING: "CapCut 接口",
+}
+
+
+def get_transcribe_model_display_name(model: TranscribeModelEnum) -> str:
+    """获取转录模型的用户可见名称"""
+    return TRANSCRIBE_MODEL_DISPLAY_NAMES.get(model, model.value)
+
+
+def resolve_transcribe_model(
+    value: Optional[str | TranscribeModelEnum],
+) -> Optional[TranscribeModelEnum]:
+    """根据内部值或显示文本解析转录模型"""
+    if isinstance(value, TranscribeModelEnum):
+        return value
+    if value is None:
+        return None
+    for model in TranscribeModelEnum:
+        if value in (model.value, get_transcribe_model_display_name(model)):
+            return model
+    return None
+
+
 class TranslatorServiceEnum(Enum):
     """翻译器服务"""
 
     OPENAI = "LLM 大模型翻译"
     DEEPLX = "DeepLx 翻译"
-    BING = "微软翻译"
     GOOGLE = "谷歌翻译"
+    MYMEMORY = "MyMemory 翻译"
 
 
 class VadMethodEnum(Enum):

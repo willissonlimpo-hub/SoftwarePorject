@@ -63,8 +63,11 @@ class BaseTranslator(ABC):
 
             return ASRData(new_segments)
         except Exception as e:
-            logger.error(f"Translation failed: {str(e)}")
-            raise RuntimeError(f"Translation failed: {str(e)}")
+            message = str(e)
+            if not message.startswith("Translation failed"):
+                message = f"Translation failed: {message}"
+            logger.error(message)
+            raise RuntimeError(message) from e
 
     def _split_chunks(
         self, translate_data_list: List[SubtitleProcessData]
@@ -82,6 +85,7 @@ class BaseTranslator(ABC):
         future_to_chunk = {}
         translated_list = []
         failed_count = 0
+        errors = []
         total_segments = sum(len(c) for c in chunks)
 
         for chunk in chunks:
@@ -97,20 +101,46 @@ class BaseTranslator(ABC):
             except Exception as e:
                 logger.error(f"Translation chunk failed: {e}")
                 failed_count += len(future_to_chunk[future])
+                errors.append(str(e))
                 translated_list.extend(future_to_chunk[future])
 
-        # Raise if all or most translations failed
         if failed_count > 0 and total_segments > 0:
             fail_rate = failed_count / total_segments
-            if fail_rate >= 0.5:
-                raise RuntimeError(
-                    f"Translation failed: {failed_count}/{total_segments} segments failed "
-                    f"({fail_rate:.0%}). Check your API key and network connection."
-                )
-            elif failed_count > 0:
-                logger.warning(f"Translation partially failed: {failed_count}/{total_segments} segments")
+            raise RuntimeError(
+                f"Translation failed: {failed_count}/{total_segments} segments failed "
+                f"({fail_rate:.0%}). First error: {errors[0]}"
+            )
 
         return translated_list
+
+    @staticmethod
+    def _validate_translated_chunk(
+        original_chunk: List[SubtitleProcessData],
+        translated_chunk: List[SubtitleProcessData],
+    ) -> None:
+        """校验翻译结果完整性"""
+        translated_map = {
+            item.index: item for item in (translated_chunk or [])
+        }
+        missing_indices = []
+        empty_indices = []
+        for item in original_chunk:
+            if not item.original_text.strip():
+                continue
+            translated = translated_map.get(item.index)
+            if translated is None:
+                missing_indices.append(item.index)
+            elif not (translated.translated_text or "").strip():
+                empty_indices.append(item.index)
+        if missing_indices or empty_indices:
+            details = []
+            if missing_indices:
+                details.append(f"missing indices: {missing_indices}")
+            if empty_indices:
+                details.append(f"empty translations: {empty_indices}")
+            raise RuntimeError(
+                f"Translation failed: {', '.join(details)}"
+            )
 
     def _get_cache_key(self, chunk: List[SubtitleProcessData]) -> str:
         """生成缓存键"""
@@ -132,9 +162,16 @@ class BaseTranslator(ABC):
                 cached_result = None
                 self._cache.delete(cache_key)
             if cached_result is not None:
-                return cached_result
+                try:
+                    self._validate_translated_chunk(chunk, cached_result)
+                except Exception as e:
+                    logger.warning(f"Invalid cached translation, retrying: {e}")
+                    self._cache.delete(cache_key)
+                else:
+                    return cached_result
 
             result = self._translate_chunk(chunk)
+            self._validate_translated_chunk(chunk, result)
 
             if self.update_callback:
                 self.update_callback(result)
@@ -153,12 +190,32 @@ class BaseTranslator(ABC):
         """设置Subtitle segment的翻译文本"""
         # 创建索引到翻译文本的映射
         translation_map = {data.index: data.translated_text for data in translated_list}
+        missing_indices = []
+        empty_indices = []
+        pending = []
 
         for i, seg in enumerate(original_segments, 1):
             if i not in translation_map:
-                logger.error(f"Subtitle segment {i} has no translation")
+                missing_indices.append(i)
                 continue
-            seg.translated_text = translation_map[i]
+            translated = translation_map[i] or ""
+            if seg.text.strip() and not translated.strip():
+                empty_indices.append(i)
+                continue
+            pending.append((seg, translated))
+
+        if missing_indices or empty_indices:
+            details = []
+            if missing_indices:
+                details.append(f"missing indices: {missing_indices}")
+            if empty_indices:
+                details.append(f"empty translations: {empty_indices}")
+            raise RuntimeError(
+                f"Translation failed: {', '.join(details)}"
+            )
+
+        for seg, translated in pending:
+            seg.translated_text = translated
 
         return original_segments
 

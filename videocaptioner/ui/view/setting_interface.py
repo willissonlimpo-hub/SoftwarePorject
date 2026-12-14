@@ -21,7 +21,13 @@ from videocaptioner.core.constant import (
     INFOBAR_DURATION_SUCCESS,
     INFOBAR_DURATION_WARNING,
 )
-from videocaptioner.core.entities import LLMServiceEnum, TranscribeModelEnum, TranslatorServiceEnum
+from videocaptioner.core.entities import (
+    LLMServiceEnum,
+    TranscribeModelEnum,
+    TranslatorServiceEnum,
+    get_transcribe_model_display_name,
+    resolve_transcribe_model,
+)
 from videocaptioner.core.llm import check_whisper_connection
 from videocaptioner.core.llm.check_llm import check_llm_connection, get_available_models
 from videocaptioner.core.utils.cache import disable_cache, enable_cache
@@ -388,7 +394,10 @@ class SettingInterface(QWidget):
             FIF.MICROPHONE,
             self.tr("转录模型"),
             self.tr("语音转换文字要使用的语音识别服务"),
-            texts=[model.value for model in cfg.transcribe_model.validator.options],  # type: ignore
+            texts=[
+                get_transcribe_model_display_name(model)
+                for model in cfg.transcribe_model.validator.options  # type: ignore
+            ],
             parent=self.transcribeGroup,
         )
         self.transcribeModelCard.comboBox.setMinimumWidth(150)
@@ -849,7 +858,7 @@ class SettingInterface(QWidget):
         ]
 
         # 根据选择的模型显示/隐藏 Whisper API 配置
-        is_whisper_api = model_name == TranscribeModelEnum.WHISPER_API.value
+        is_whisper_api = resolve_transcribe_model(model_name) == TranscribeModelEnum.WHISPER_API
         for card in whisper_api_cards:
             card.setVisible(is_whisper_api)
 

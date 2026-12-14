@@ -7,7 +7,6 @@ VideoCaptioner 翻译模块的集成测试。
 ```
 tests/test_translate/
 ├── test_google_translator.py   # Google 翻译器（免费 API）
-├── test_bing_translator.py     # Bing 翻译器（免费 API）
 ├── test_llm_translator.py      # LLM 翻译器（需要 API 密钥）
 └── test_deeplx_translator.py   # DeepLX 翻译器（可选）
 ```
@@ -17,8 +16,8 @@ tests/test_translate/
 ### 快速测试（免费 API）
 
 ```bash
-# Google + Bing 翻译器（无需配置）
-uv run pytest tests/test_translate/test_google_translator.py tests/test_translate/test_bing_translator.py -v
+# Google 翻译器（无需配置）
+uv run pytest tests/test_translate/test_google_translator.py -v
 ```
 
 ### 完整测试（需要 API 密钥）
@@ -70,10 +69,9 @@ GitHub Actions 中通过 **Settings → Secrets** 配置：
 ## 📊 测试结果示例
 
 ```
-=================== 6 passed, 6 skipped ===================
+=================== 3 passed, 6 skipped ===================
 
 ✅ test_google_translator.py    3 passed
-✅ test_bing_translator.py      3 passed
 ⏭️ test_llm_translator.py       4 skipped (no API key)
 ⏭️ test_deeplx_translator.py    2 skipped (no endpoint)
 ```
@@ -107,7 +105,7 @@ uv sync --all-extras
 
 **解决**:
 
-- Google/Bing 测试失败是正常的（免费服务）
+- Google 测试失败是正常的（免费服务）
 - 等待几分钟后重试
 - 只运行 LLM 测试（更稳定）
 

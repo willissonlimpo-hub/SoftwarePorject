@@ -132,7 +132,7 @@ def _interactive_init(args: Namespace, config_data: dict) -> int:
         _set_nested(config_data, "transcribe.asr", _prompt("ASR engine [bijian]: ", "bijian"))
         _set_nested(config_data, "subtitle.optimize", _yes_no("Enable AI subtitle polish? It fixes obvious ASR errors and punctuation. [Y/n]: ", True))
         _set_nested(config_data, "subtitle.split", _yes_no("Enable subtitle re-segmentation? [Y/n]: ", True))
-        translator = _prompt("Translator [bing] (bing/google/llm): ", "bing")
+        translator = _prompt("Translator [google] (google/mymemory/llm): ", "google")
         _set_nested(config_data, "translate.service", translator)
         print()
         print("LLM config is used for AI subtitle polish, LLM translation, and --adapt-length.")
@@ -162,7 +162,7 @@ def _yes_no(prompt: str, default: bool) -> bool:
 
 def _build_onboarding_config(args: Namespace) -> dict:
     config_data = deepcopy(DEFAULTS)
-    _set_nested(config_data, "translate.service", "bing")
+    _set_nested(config_data, "translate.service", "google")
     _set_nested(config_data, "dubbing.preset", "edge-cn-female")
     _set_nested(config_data, "dubbing.voice", "xiaoxiao")
     _set_nested(config_data, "dubbing.timing", "balanced")
@@ -203,7 +203,7 @@ def _render_onboarding_template(config_data: dict) -> str:
     f.write("# [llm] is used for AI subtitle polish, LLM translation, reflective translation, and dubbing length adaptation.\n")
     f.write("# [whisper_api] is only needed when transcribe.asr = \"whisper-api\".\n")
     f.write("# [transcribe] controls speech-to-text. bijian/jianying need no key; whisper-cpp needs a local binary/model.\n")
-    f.write("# [subtitle] split and AI polish use LLM; [translate] can use bing/google/llm.\n")
+    f.write("# [subtitle] split and AI polish use LLM; [translate] can use google/mymemory/llm.\n")
     f.write("# [synthesize] controls subtitle embedding/burning.\n")
     f.write("# [dubbing] preset selects provider/model/voice defaults; edge-* presets need no API key but require network access.\n")
     f.write("# timing controls speech fitting; audio_mode controls original audio.\n\n")

@@ -157,10 +157,10 @@ def _build_subtitle_parser(subparsers) -> None:
             "Process subtitle files with up to 3 steps:\n"
             "  1. Split — Re-segment subtitles by semantic boundaries (LLM)\n"
             "  2. Optimize — Fix ASR errors, punctuation, formatting (LLM)\n"
-            "  3. Translate — Translate to another language (LLM, Bing, or Google)\n\n"
+            "  3. Translate — Translate to another language (LLM or Google)\n\n"
             "By default, optimize and split are enabled, translation is disabled.\n"
             "Use --translator or --target-language to enable translation.\n"
-            "Bing and Google translators are free, LLM requires an API key."
+            "Google translator is free, LLM requires an API key."
         ),
     )
     p.add_argument("input", help="Subtitle file path (.srt, .ass, .vtt)")
@@ -183,8 +183,8 @@ def _build_subtitle_parser(subparsers) -> None:
     trans = p.add_argument_group("Translation options")
     trans.add_argument(
         "--translator",
-        choices=["llm", "bing", "google"],
-        help="Translation service (default: bing). bing and google are free",
+        choices=["llm", "google", "mymemory"],
+        help="Translation service (default: google). google and mymemory are free",
     )
     trans.add_argument(
         "--target-language",
@@ -358,8 +358,8 @@ def _build_process_parser(subparsers) -> None:
     pipe.add_argument("--language", metavar="CODE",
                       help="Source language as ISO 639-1 code, or 'auto' (default: auto)")
     pipe.add_argument("--whisper-api-key", metavar="KEY", help="Whisper API key (for --asr whisper-api)")
-    pipe.add_argument("--translator", choices=["llm", "bing", "google"],
-                      help="Translation service (default: bing). bing and google are free")
+    pipe.add_argument("--translator", choices=["llm", "google", "mymemory"],
+                      help="Translation service (default: google). google and mymemory are free")
     pipe.add_argument("--to", dest="target_language", metavar="CODE", help="Target language BCP 47 code")
     p.add_argument("--target-language", dest="target_language", metavar="CODE", help=argparse.SUPPRESS)
     pipe.add_argument("--reflect", action="store_true", help="Reflective translation (LLM only)")
@@ -456,7 +456,7 @@ def _build_config_parser(subparsers) -> None:
     init_p.add_argument("--llm-api-base", metavar="URL", help="LLM API base URL")
     init_p.add_argument("--llm-model", metavar="NAME", help="LLM model")
     init_p.add_argument("--asr", choices=["bijian", "jianying", "whisper-api", "whisper-cpp"], help="Default ASR engine")
-    init_p.add_argument("--translator", choices=["llm", "bing", "google"], help="Default translation service")
+    init_p.add_argument("--translator", choices=["llm", "google", "mymemory"], help="Default translation service")
     init_p.add_argument("--target-language", "--to", dest="target_language", metavar="CODE", help=argparse.SUPPRESS)
     init_p.add_argument("--no-optimize", action="store_true", help="Disable AI subtitle polish by default")
     init_p.add_argument("--no-split", action="store_true", help="Disable subtitle re-segmentation by default")

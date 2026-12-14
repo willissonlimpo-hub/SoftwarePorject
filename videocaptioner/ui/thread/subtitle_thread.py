@@ -28,7 +28,7 @@ from videocaptioner.core.utils.logger import setup_logger
 SERVICE_TO_TYPE = {
     TranslatorServiceEnum.OPENAI: TranslatorType.OPENAI,
     TranslatorServiceEnum.GOOGLE: TranslatorType.GOOGLE,
-    TranslatorServiceEnum.BING: TranslatorType.BING,
+    TranslatorServiceEnum.MYMEMORY: TranslatorType.MYMEMORY,
     TranslatorServiceEnum.DEEPLX: TranslatorType.DEEPLX,
 }
 
@@ -46,7 +46,11 @@ def create_translator_from_config(
         raise ValueError(f"不支持的翻译服务: {translator_service}")
 
     if translator_service == TranslatorServiceEnum.DEEPLX:
-        os.environ["DEEPLX_ENDPOINT"] = config.deeplx_endpoint or ""
+        deeplx_endpoint = (config.deeplx_endpoint or "").strip()
+        if deeplx_endpoint:
+            os.environ["DEEPLX_ENDPOINT"] = deeplx_endpoint
+        else:
+            os.environ.pop("DEEPLX_ENDPOINT", None)
 
     return TranslatorFactory.create_translator(
         translator_type=SERVICE_TO_TYPE[translator_service],
@@ -183,6 +187,20 @@ class SubtitleThread(QThread):
 
                 asr_data = translator.translate_subtitle(asr_data)
 
+                missing_count = 0
+                first_missing_index = None
+                for index, seg in enumerate(asr_data.segments, start=1):
+                    if seg.text.strip() and not (seg.translated_text or "").strip():
+                        missing_count += 1
+                        if first_missing_index is None:
+                            first_missing_index = index
+                if missing_count:
+                    raise RuntimeError(
+                        self.tr(
+                            "翻译失败：{0} 条字幕未获取到译文（从第 {1} 条开始）"
+                        ).format(missing_count, first_missing_index)
+                    )
+
                 # 移除末尾标点符号
                 asr_data.remove_punctuation()
                 self.update_all.emit(asr_data.to_json())
@@ -248,8 +266,8 @@ class SubtitleThread(QThread):
                 and subtitle_config.translator_service
                 not in [
                     TranslatorServiceEnum.DEEPLX,
-                    TranslatorServiceEnum.BING,
                     TranslatorServiceEnum.GOOGLE,
+                    TranslatorServiceEnum.MYMEMORY,
                 ]
             )
         )
@@ -261,7 +279,7 @@ class SubtitleThread(QThread):
         self.progress.emit(progress, self.tr("{0}% 处理字幕").format(progress))
         # 转换为字典格式供UI使用
         result_dict = {
-            str(data.index): data.translated_text or data.optimized_text or data.original_text
+            str(data.index): data.translated_text or data.optimized_text or ""
             for data in result
         }
         self.update.emit(result_dict)
@@ -339,6 +357,20 @@ class RetranslateThread(QThread):
             # 创建翻译器并翻译
             translator = create_translator_from_config(config, callback=self._callback)
             asr_data = translator.translate_subtitle(asr_data)
+
+            missing_count = 0
+            first_missing_index = None
+            for index, seg in enumerate(asr_data.segments, start=1):
+                if seg.text.strip() and not (seg.translated_text or "").strip():
+                    missing_count += 1
+                    if first_missing_index is None:
+                        first_missing_index = index
+            if missing_count:
+                raise RuntimeError(
+                    self.tr(
+                        "翻译失败：{0} 条字幕未获取到译文（从第 {1} 条开始）"
+                    ).format(missing_count, first_missing_index)
+                )
 
             # 构建 {原始行号: translated_text} 映射
             keys = list(self.selected_data.keys())

@@ -103,6 +103,20 @@ class ASRDataSeg:
         return f"ASRDataSeg({self.text}, {self.start_time}, {self.end_time})"
 
 
+def _coerce_layout(layout: Optional[SubtitleLayoutEnum]) -> SubtitleLayoutEnum:
+    if isinstance(layout, SubtitleLayoutEnum):
+        return layout
+    if isinstance(layout, str):
+        try:
+            return SubtitleLayoutEnum(layout)
+        except ValueError:
+            try:
+                return SubtitleLayoutEnum[layout]
+            except KeyError:
+                pass
+    return SubtitleLayoutEnum.ORIGINAL_ON_TOP
+
+
 class ASRData:
     def __init__(self, segments: List[ASRDataSeg]):
         filtered_segments = [seg for seg in segments if seg.text and seg.text.strip()]
@@ -251,6 +265,7 @@ class ASRData:
         layout: SubtitleLayoutEnum = SubtitleLayoutEnum.ORIGINAL_ON_TOP,
     ) -> str:
         """Convert to plain text subtitle format (without timestamps)"""
+        layout = _coerce_layout(layout)
         result = []
         for seg in self.segments:
             original = seg.text
@@ -278,6 +293,7 @@ class ASRData:
         save_path=None,
     ) -> str:
         """Convert to SRT subtitle format"""
+        layout = _coerce_layout(layout)
         srt_lines = []
         for n, seg in enumerate(self.segments, 1):
             original = seg.text
@@ -337,6 +353,7 @@ class ASRData:
         Returns:
             ASS format subtitle content
         """
+        layout = _coerce_layout(layout)
         if not style_str:
             style_str = (
                 "[V4+ Styles]\n"
@@ -353,7 +370,8 @@ class ASRData:
             "[Script Info]\n"
             "ScriptType: v4.00+\n"
             f"PlayResX: {video_width}\n"
-            f"PlayResY: {video_height}\n\n"
+            f"PlayResY: {video_height}\n"
+            f"; VideoCaptionerLayout: {layout.name}\n\n"
             f"{style_str}\n\n"
             "[Events]\n"
             "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
@@ -510,11 +528,16 @@ class ASRData:
         return self.to_txt()
 
     @staticmethod
-    def from_subtitle_file(file_path: str) -> "ASRData":
-        """Load ASRData from subtitle file.
+    def from_subtitle_file(
+        file_path: str,
+        layout: Optional[SubtitleLayoutEnum] = None,
+    ) -> "ASRData":
+        """Load ASRData from a subtitle file.
 
         Args:
-            file_path: Subtitle file path (supports .srt, .vtt, .ass, .json)
+            file_path: Path to subtitle file (.srt, .vtt, .ass, .json)
+            layout: Optional layout hint for bilingual subtitle order when the
+                file does not carry layout metadata
 
         Returns:
             Parsed ASRData instance
@@ -535,13 +558,13 @@ class ASRData:
         suffix = file_path_obj.suffix.lower()
 
         if suffix == ".srt":
-            return ASRData.from_srt(content)
+            return ASRData.from_srt(content, layout=layout)
         elif suffix == ".vtt":
             if "<c>" in content:
                 return ASRData.from_youtube_vtt(content)
             return ASRData.from_vtt(content)
         elif suffix == ".ass":
-            return ASRData.from_ass(content)
+            return ASRData.from_ass(content, layout=layout)
         elif suffix == ".json":
             return ASRData.from_json(json.loads(content))
         else:
@@ -563,7 +586,10 @@ class ASRData:
         return ASRData(segments)
 
     @staticmethod
-    def from_srt(srt_str: str) -> "ASRData":
+    def from_srt(
+        srt_str: str,
+        layout: Optional[SubtitleLayoutEnum] = None,
+    ) -> "ASRData":
         """Create ASRData from SRT format string.
 
         Uses language detection to distinguish between bilingual subtitles
@@ -571,10 +597,13 @@ class ASRData:
 
         Args:
             srt_str: SRT format subtitle string
+            layout: Optional layout hint. TRANSLATE_ON_TOP means the first line
+                of each bilingual cue is the translation.
 
         Returns:
             Parsed ASRData instance
         """
+        hint_layout = _coerce_layout(layout) if layout is not None else None
         segments = []
         srt_time_pattern = re.compile(
             r"(\d{2}):(\d{2}):(\d{1,2})[.,](\d{3})\s-->\s(\d{2}):(\d{2}):(\d{1,2})[.,](\d{3})"
@@ -626,8 +655,14 @@ class ASRData:
 
             text_lines = lines[2:]
             if is_bilingual and len(text_lines) >= 2:
-                # First line = original, second line = translation
-                segments.append(ASRDataSeg(text_lines[0], start_time, end_time, text_lines[1]))
+                if hint_layout == SubtitleLayoutEnum.TRANSLATE_ON_TOP:
+                    segments.append(
+                        ASRDataSeg(text_lines[1], start_time, end_time, text_lines[0])
+                    )
+                else:
+                    segments.append(
+                        ASRDataSeg(text_lines[0], start_time, end_time, text_lines[1])
+                    )
             elif len(text_lines) == 1:
                 segments.append(ASRDataSeg(text_lines[0], start_time, end_time))
             else:
@@ -777,11 +812,16 @@ class ASRData:
         return ASRData(segments)
 
     @staticmethod
-    def from_ass(ass_str: str) -> "ASRData":
+    def from_ass(
+        ass_str: str,
+        layout: Optional[SubtitleLayoutEnum] = None,
+    ) -> "ASRData":
         """Create ASRData from ASS format string.
 
         Args:
             ass_str: ASS format subtitle string
+            layout: Optional layout hint for files without VideoCaptioner
+                layout metadata
 
         Returns:
             ASRData instance
@@ -802,51 +842,93 @@ class ASRData:
                 + int(centiseconds) * 10
             )
 
-        # 检查是否有翻译: 同时存在Default和Secondary样式
-        has_default = "Dialogue:" in ass_str and ",Default," in ass_str
-        has_secondary = ",Secondary," in ass_str
-        has_translation = has_default and has_secondary
-        temp_segments = {}
+        file_layout = None
+        layout_match = re.search(
+            r"^\s*;\s*VideoCaptionerLayout\s*:\s*([A-Za-z0-9_]+)\s*$",
+            ass_str,
+            re.MULTILINE,
+        )
+        if layout_match:
+            raw_layout = layout_match.group(1)
+            try:
+                file_layout = SubtitleLayoutEnum[raw_layout]
+            except KeyError:
+                try:
+                    file_layout = SubtitleLayoutEnum(raw_layout)
+                except ValueError:
+                    file_layout = None
+        if file_layout is None:
+            file_layout = (
+                _coerce_layout(layout)
+                if layout is not None
+                else SubtitleLayoutEnum.ORIGINAL_ON_TOP
+            )
 
+        events = {}
+        order = []
         for line in ass_str.splitlines():
-            if line.startswith("Dialogue:"):
-                match = ass_time_pattern.match(line)
-                if match:
-                    start_time = parse_ass_time(match.group(1))
-                    end_time = parse_ass_time(match.group(2))
-                    style = match.group(3).strip()
-                    text = match.group(4)
+            if not line.startswith("Dialogue:"):
+                continue
+            match = ass_time_pattern.match(line)
+            if not match:
+                continue
+            start_time = parse_ass_time(match.group(1))
+            end_time = parse_ass_time(match.group(2))
+            style = match.group(3).strip()
+            text = match.group(4)
+            text = re.sub(r"\{[^}]*\}", "", text)
+            text = text.replace("\\N", "\n").strip()
+            if not text:
+                continue
+            time_key = f"{start_time}-{end_time}"
+            if time_key not in events:
+                events[time_key] = {
+                    "start": start_time,
+                    "end": end_time,
+                    "items": [],
+                }
+                order.append(time_key)
+            events[time_key]["items"].append((style, text))
 
-                    text = re.sub(r"\{[^}]*\}", "", text)
-                    text = text.replace("\\N", "\n")
-                    text = text.strip()
+        has_default = any(
+            style == "Default"
+            for event in events.values()
+            for style, _ in event["items"]
+        )
+        has_secondary = any(
+            style == "Secondary"
+            for event in events.values()
+            for style, _ in event["items"]
+        )
+        has_translation = has_default and has_secondary
 
-                    if not text:
-                        continue
-
-                    if has_translation:
-                        time_key = f"{start_time}-{end_time}"
-                        if time_key in temp_segments:
-                            # Default style = original text, Secondary = translated
-                            if style == "Default":
-                                temp_segments[time_key].text = text
-                            else:
-                                temp_segments[time_key].translated_text = text
-                            segments.append(temp_segments[time_key])
-                            del temp_segments[time_key]
-                        else:
-                            segment = ASRDataSeg(
-                                text="", start_time=start_time, end_time=end_time
-                            )
-                            if style == "Default":
-                                segment.text = text
-                            else:
-                                segment.translated_text = text
-                            temp_segments[time_key] = segment
-                    else:
-                        segments.append(ASRDataSeg(text, start_time, end_time))
-
-        for segment in temp_segments.values():
-            segments.append(segment)
+        for time_key in order:
+            event = events[time_key]
+            default_text = next(
+                (text for style, text in event["items"] if style == "Default"), None
+            )
+            secondary_text = next(
+                (text for style, text in event["items"] if style == "Secondary"), None
+            )
+            if (
+                has_translation
+                and default_text is not None
+                and secondary_text is not None
+            ):
+                if file_layout == SubtitleLayoutEnum.TRANSLATE_ON_TOP:
+                    original, translated = secondary_text, default_text
+                else:
+                    original, translated = default_text, secondary_text
+                segments.append(
+                    ASRDataSeg(
+                        original, event["start"], event["end"], translated
+                    )
+                )
+            else:
+                text = default_text if default_text is not None else secondary_text
+                if text is None and event["items"]:
+                    text = event["items"][0][1]
+                if text:
+                    segments.append(ASRDataSeg(text, event["start"], event["end"]))
 
         return ASRData(segments)

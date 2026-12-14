@@ -78,9 +78,20 @@ class LLMTranslator(BaseTranslator):
                 processed_result = {k: f"{v}" for k, v in result_dict.items()}
 
             # 将结果填充回SubtitleProcessData
+            missing_indices = []
             for data in subtitle_chunk:
-                data.translated_text = processed_result.get(
-                    str(data.index), data.original_text
+                key = str(data.index)
+                translated_text = processed_result.get(key)
+                if key not in processed_result or (
+                    data.original_text.strip()
+                    and (translated_text is None or str(translated_text).strip() == "")
+                ):
+                    missing_indices.append(data.index)
+                else:
+                    data.translated_text = translated_text
+            if missing_indices:
+                raise RuntimeError(
+                    f"LLM translation failed: missing or empty translations for indices {missing_indices}"
                 )
             return subtitle_chunk
         except openai.RateLimitError as e:
@@ -95,7 +106,6 @@ class LLMTranslator(BaseTranslator):
         except Exception as e:
             logger.error(f"LLM translation error: {e}")
             raise
-            return self._translate_chunk_single(subtitle_chunk)
 
     def _agent_loop(
         self, system_prompt: str, subtitle_dict: Dict[str, str]
@@ -105,20 +115,20 @@ class LLMTranslator(BaseTranslator):
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": json.dumps(subtitle_dict, ensure_ascii=False)},
         ]
-        last_response_dict = None
+        last_error = None
         # llm 反馈循环
         for _ in range(self.MAX_STEPS):
             response = call_llm(messages=messages, model=self.model)
             response_dict = json_repair.loads(
                 response.choices[0].message.content.strip()
             )
-            last_response_dict = response_dict
             is_valid, error_message = self._validate_llm_response(
                 response_dict, subtitle_dict
             )
             if is_valid:
                 return response_dict
             else:
+                last_error = error_message
                 messages.append(
                     {
                         "role": "assistant",
@@ -132,7 +142,9 @@ class LLMTranslator(BaseTranslator):
                     }
                 )
 
-        return last_response_dict
+        raise RuntimeError(
+            f"LLM translation failed after {self.MAX_STEPS} attempts: {last_error}"
+        )
 
     def _validate_llm_response(
         self, response_dict: Any, subtitle_dict: Dict[str, str]
@@ -187,31 +199,6 @@ class LLMTranslator(BaseTranslator):
                     )
 
         return True, ""
-
-    def _translate_chunk_single(
-        self, subtitle_chunk: List[SubtitleProcessData]
-    ) -> List[SubtitleProcessData]:
-        """单条翻译模式"""
-        single_prompt = get_prompt(
-            "translate/single", target_language=self.target_language
-        )
-
-        for data in subtitle_chunk:
-            try:
-                response = call_llm(
-                    messages=[
-                        {"role": "system", "content": single_prompt},
-                        {"role": "user", "content": data.original_text},
-                    ],
-                    model=self.model,
-                    temperature=0.7,
-                )
-                translated_text = response.choices[0].message.content.strip()
-                data.translated_text = translated_text
-            except Exception as e:
-                logger.error(f"Single item translation failed {data.index}: {str(e)}")
-
-        return subtitle_chunk
 
     def _get_cache_key(self, chunk: List[SubtitleProcessData]) -> str:
         """生成缓存键"""

@@ -9,7 +9,7 @@
 | 语音识别 | 将音视频中的语音转换为带时间轴的字幕，支持多种识别引擎 |
 | 字幕编辑 | 预览视频，调整字幕文本和时间轴 |
 | 字幕优化 | 使用大语言模型辅助纠错、断句和润色 |
-| 多语言翻译 | 支持必应、谷歌和 OpenAI 兼容接口等翻译方式 |
+| 多语言翻译 | 支持谷歌、MyMemory 和 OpenAI 兼容接口等翻译方式 |
 | 字幕与视频合成 | 设置字幕样式，将字幕封装或烧录到视频 |
 | 批量任务 | 添加多个处理任务，查看进度与处理结果 |
 | 在线视频下载 | 支持下载工具兼容的视频平台 |
@@ -61,7 +61,7 @@ API Key、个人配置和处理产生的音视频文件应存放在本地。
 uv run videocaptioner transcribe video.mp4 --asr bijian
 
 # 翻译字幕
-uv run videocaptioner subtitle input.srt --translator bing --target-language en
+uv run videocaptioner subtitle input.srt --translator google --target-language en
 
 # 将字幕合成到视频
 uv run videocaptioner synthesize video.mp4 -s subtitle.srt

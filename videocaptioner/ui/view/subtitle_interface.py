@@ -290,7 +290,7 @@ class SubtitleInterface(QWidget):
         # 文稿提示
         self.prompt_button = Action(
             FIF.DOCUMENT,
-            self.tr("文稿提示"),
+            self.tr("LLM翻译提示词"),
             triggered=self.show_prompt_dialog
         )
         self.command_bar.addAction(self.prompt_button)
@@ -348,7 +348,8 @@ class SubtitleInterface(QWidget):
             triggered=self.on_subtitle_optimization_changed,
             checkable=True
         )
-        self.operation_bar.addAction(self.optimize_button)
+        optimize_widget = self.operation_bar.addAction(self.optimize_button)
+        optimize_widget.setProperty("studioPrimaryChecked", True)
 
         self.operation_bar.addSeparator()
 
@@ -359,7 +360,8 @@ class SubtitleInterface(QWidget):
             triggered=self.on_subtitle_translation_changed,
             checkable=True
         )
-        self.operation_bar.addAction(self.translate_button)
+        translate_widget = self.operation_bar.addAction(self.translate_button)
+        translate_widget.setProperty("studioPrimaryChecked", True)
 
         # 目标语言选择
         self.target_language_button = TransparentDropDownPushButton(

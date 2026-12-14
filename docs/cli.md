@@ -17,11 +17,11 @@ pip install videocaptioner          # CLI + GUI 桌面版
 # 语音转字幕（免费）
 videocaptioner transcribe video.mp4 --asr bijian
 
-# 翻译字幕（免费必应翻译）
-videocaptioner subtitle input.srt --translator bing --target-language en
+# 翻译字幕（免费谷歌翻译）
+videocaptioner subtitle input.srt --translator google --target-language en
 
 # 全流程：转录 → 优化 → 翻译 → 合成
-videocaptioner process video.mp4 --asr bijian --translator bing --target-language ja
+videocaptioner process video.mp4 --asr bijian --translator google --target-language ja
 
 # 给视频加字幕
 videocaptioner synthesize video.mp4 -s subtitle.srt --subtitle-mode hard
@@ -30,7 +30,7 @@ videocaptioner synthesize video.mp4 -s subtitle.srt --subtitle-mode hard
 videocaptioner dub subtitle.srt -o dub.wav
 
 # 全流程：视频 → 转录 → 翻译 → 配音视频
-videocaptioner process video.mp4 --translator bing --to zh-Hans \
+videocaptioner process video.mp4 --translator google --to zh-Hans \
   --dub-only
 ```
 
@@ -75,7 +75,7 @@ videocaptioner subtitle <字幕文件> [选项]
 
 | 选项 | 说明 |
 |------|------|
-| `--translator` | 翻译服务：`llm`(默认) `bing`(免费) `google`(免费) |
+| `--translator` | 翻译服务：`google`(默认，免费) `mymemory`(免费) `llm`(需 API key) |
 | `--target-language CODE` | 目标语言 BCP 47 代码：`zh-Hans` `en` `ja` `ko` `fr` `de` 等 |
 | `--no-optimize` | 跳过优化 |
 | `--no-translate` | 跳过翻译 |
@@ -209,13 +209,13 @@ videocaptioner process <音视频文件> [选项]
 # 英文视频配成中文视频
 videocaptioner process talk.mp4 \
   --asr bijian \
-  --translator bing --to zh-Hans \
+  --translator google --to zh-Hans \
   --dub-only \
   --timing strict
 
 # 中文视频配成英文视频
 videocaptioner process input.mp4 \
-  --translator bing --to en \
+  --translator google --to en \
   --dub-only \
   --preset gemini-en-friendly \
   --tts-api-key "$VIDEOCAPTIONER_TTS_API_KEY"
@@ -307,7 +307,7 @@ videocaptioner doctor
 
 ```bash
 videocaptioner config init --non-interactive --profile dubbing \
-  --translator bing \
+  --translator google \
   --timing balanced --audio-mode replace
 ```
 
@@ -325,7 +325,7 @@ optimize = true
 split = true
 
 [translate]
-service = "bing"
+service = "google"
 
 [dubbing]
 preset = "edge-cn-female"

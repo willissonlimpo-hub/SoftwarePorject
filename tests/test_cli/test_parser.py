@@ -97,7 +97,7 @@ class TestSubtitleParser:
     def test_invalid_target_language(self, tmp_path):
         srt = tmp_path / "test.srt"
         srt.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello\n")
-        result = main(["subtitle", str(srt), "--translator", "bing", "--target-language", "xyz"])
+        result = main(["subtitle", str(srt), "--translator", "google", "--target-language", "xyz"])
         assert result == EXIT.USAGE_ERROR
 
     def test_invalid_format(self):

@@ -44,6 +44,8 @@ from videocaptioner.core.entities import (
     TranscribeModelEnum,
     TranscribeTask,
     VideoInfo,
+    get_transcribe_model_display_name,
+    resolve_transcribe_model,
 )
 from videocaptioner.core.utils.platform_utils import get_available_transcribe_models, open_folder
 from videocaptioner.ui.common.config import cfg
@@ -417,13 +419,19 @@ class TranscriptionInterface(QWidget):
             ):
                 self.model_menu.addActions(
                     [
-                        Action(FluentIcon.GLOBE, model.value),
+                        Action(
+                            FluentIcon.GLOBE,
+                            get_transcribe_model_display_name(model),
+                        ),
                     ]
                 )
             else:
                 self.model_menu.addActions(
                     [
-                        Action(FluentIcon.ROBOT, model.value),
+                        Action(
+                            FluentIcon.ROBOT,
+                            get_transcribe_model_display_name(model),
+                        ),
                     ]
                 )
         self.model_button.setMenu(self.model_menu)
@@ -482,12 +490,16 @@ class TranscriptionInterface(QWidget):
 
     def on_transcription_model_changed(self, model_name: str):
         """处理转录模型改变"""
-        self.model_button.setText(self.tr(model_name))
-        self.transcription_setting_card.on_model_changed(model_name)
-        for model in TranscribeModelEnum:
-            if model.value == model_name:
-                cfg.set(cfg.transcribe_model, model)
-                break
+        model = resolve_transcribe_model(model_name)
+        display_name = (
+            get_transcribe_model_display_name(model)
+            if model is not None
+            else model_name
+        )
+        self.model_button.setText(self.tr(display_name))
+        self.transcription_setting_card.on_model_changed(model or model_name)
+        if model is not None:
+            cfg.set(cfg.transcribe_model, model)
 
     def _on_transcript_finished(self, task: TranscribeTask):
         """转录完成处理"""

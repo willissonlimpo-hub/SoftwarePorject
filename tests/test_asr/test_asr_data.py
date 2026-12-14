@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from videocaptioner.core.asr.asr_data import ASRData, ASRDataSeg, handle_long_path
+from videocaptioner.core.entities import SubtitleLayoutEnum
 
 
 class TestASRDataSegEdgeCases:
@@ -380,6 +381,55 @@ class TestFormatConversionEdgeCases:
         for layout in ["原文在上", "译文在上", "仅原文", "仅译文"]:
             srt = asr_data.to_srt(layout=layout)
             assert "Hello" in srt  # 所有模式都应显示原文
+
+    @pytest.mark.parametrize(
+        "layout",
+        [
+            SubtitleLayoutEnum.TRANSLATE_ON_TOP,
+            SubtitleLayoutEnum.ORIGINAL_ON_TOP,
+        ],
+    )
+    def test_ass_layout_roundtrip_preserves_semantics(self, layout):
+        """ASS 保存-读取往返后原文/译文语义不应颠倒"""
+        asr_data = ASRData(
+            [
+                ASRDataSeg("Hello", 0, 1000, translated_text="你好"),
+                ASRDataSeg("World", 1000, 2000),
+            ]
+        )
+        ass = asr_data.to_ass(layout=layout)
+        assert f"; VideoCaptionerLayout: {layout.name}" in ass
+
+        parsed = ASRData.from_ass(ass)
+        assert [seg.text for seg in parsed.segments] == ["Hello", "World"]
+        assert [seg.translated_text for seg in parsed.segments] == ["你好", ""]
+
+        rendered = parsed.to_ass(layout=layout)
+        top_lines = [
+            line.rsplit(",,", 1)[-1]
+            for line in rendered.splitlines()
+            if line.startswith("Dialogue:") and ",Default," in line
+        ]
+        expected_top = (
+            "你好" if layout == SubtitleLayoutEnum.TRANSLATE_ON_TOP else "Hello"
+        )
+        assert top_lines == [expected_top, "World"]
+
+    @pytest.mark.parametrize(
+        "layout",
+        [
+            SubtitleLayoutEnum.TRANSLATE_ON_TOP,
+            SubtitleLayoutEnum.ORIGINAL_ON_TOP,
+        ],
+    )
+    def test_srt_layout_hint_roundtrip(self, layout):
+        """SRT 解析支持按保存时的布局提示还原原文/译文"""
+        asr_data = ASRData([ASRDataSeg("Hello", 0, 1000, translated_text="你好")])
+        srt = asr_data.to_srt(layout=layout)
+
+        parsed = ASRData.from_srt(srt, layout=layout)
+        assert parsed.segments[0].text == "Hello"
+        assert parsed.segments[0].translated_text == "你好"
 
     def test_json_large_dataset(self):
         """测试大数据集JSON转换"""

@@ -33,6 +33,7 @@ from videocaptioner.core.constant import (
 from videocaptioner.core.entities import (
     SupportedAudioFormats,
     SupportedVideoFormats,
+    get_transcribe_model_display_name,
 )
 from videocaptioner.ui.common.config import cfg
 from videocaptioner.ui.common.studio_theme import GlassPanel, label, studio_icon
@@ -151,7 +152,9 @@ class TaskCreationInterface(QWidget):
         self.main_layout.addStretch(1)
 
     def refresh_summary(self, *args):
-        self.summary_values[0].setText(cfg.transcribe_model.value.value)
+        self.summary_values[0].setText(
+            get_transcribe_model_display_name(cfg.transcribe_model.value)
+        )
         processing = []
         if cfg.need_optimize.value:
             processing.append("智能优化")

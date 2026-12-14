@@ -136,11 +136,13 @@ def check_cuda_available() -> bool:
             ["ffmpeg", "-hwaccels"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             creationflags=(
                 getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
             ),
         )
-        if "cuda" not in result.stdout.lower():
+        if "cuda" not in (result.stdout or "").lower():
             logger.debug("CUDA not in FFmpeg hwaccels list")
             return False
 
@@ -149,6 +151,8 @@ def check_cuda_available() -> bool:
             ["ffmpeg", "-hide_banner", "-init_hw_device", "cuda"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             creationflags=(
                 getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
             ),
@@ -156,7 +160,7 @@ def check_cuda_available() -> bool:
 
         # 如果stderr中包含"Cannot load cuda" 或 "Failed to load"等Error output，说明CUDA不可用
         if any(
-            error in result.stderr.lower()
+            error in (result.stderr or "").lower()
             for error in ["cannot load cuda", "failed to load", "error"]
         ):
             logger.debug("CUDA device init failed")

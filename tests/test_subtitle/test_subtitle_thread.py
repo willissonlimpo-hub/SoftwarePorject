@@ -3,7 +3,7 @@
 This module tests the subtitle processing thread which handles:
 - Subtitle splitting (semantic and sentence-based)
 - Subtitle optimization (via LLM)
-- Subtitle translation (Google, Bing, LLM)
+- Subtitle translation (Google, LLM)
 """
 
 import os
@@ -233,25 +233,6 @@ class TestSubtitleThreadTranslate:
             assert len(results["updates"]) > 0
 
     @pytest.mark.integration
-    def test_translate_bing(self, subtitle_file, output_dir, base_config):
-        """Test Bing Translate (free API)."""
-        config = base_config
-        config.need_translate = True
-        config.translator_service = TranslatorServiceEnum.BING
-        config.target_language = TargetLanguage.SIMPLIFIED_CHINESE
-
-        output_path = os.path.join(output_dir, "translate_bing.srt")
-        task = SubtitleTask(
-            subtitle_path=subtitle_file,
-            subtitle_config=config,
-            output_path=output_path,
-        )
-        thread = SubtitleThread(task)
-        results = run_thread_with_timeout(thread)
-
-        assert "error" not in results, f"Failed: {results.get('error')}"
-        assert "output" in results
-
     def test_translate_llm(
         self, subtitle_file, output_dir, base_config, mock_llm_client
     ):

@@ -22,7 +22,7 @@ AI-powered video captioning: transcribe speech → optimize subtitles → transl
 
 - Install: `pip install videocaptioner`
 - FFmpeg required for video synthesis (`brew install ffmpeg` on macOS)
-- **Free (no API key):** transcription (bijian/jianying), translation (Bing/Google)
+- **Free (no API key):** transcription (bijian/jianying), translation (Google/MyMemory)
 - **Requires LLM API key:** subtitle optimization, subtitle re-segmentation, LLM translation. Set via `OPENAI_API_KEY` env var or `--api-key` flag
 
 ## Common scenarios
@@ -30,7 +30,7 @@ AI-powered video captioning: transcribe speech → optimize subtitles → transl
 ### 1. Give a Chinese video English subtitles (one command, all free)
 
 ```bash
-videocaptioner process video.mp4 --asr bijian --translator bing --target-language en \
+videocaptioner process video.mp4 --asr bijian --translator google --target-language en \
   --subtitle-mode hard --quality high -o output.mp4
 ```
 
@@ -46,8 +46,8 @@ videocaptioner transcribe video.mp4 --asr bijian --format json -o ./subtitles/
 ### 3. Translate existing subtitles
 
 ```bash
-# Free Bing → English, bilingual output with translation above original
-videocaptioner subtitle input.srt --translator bing --target-language en --layout target-above -o translated.srt
+# Free Google → English, bilingual output with translation above original
+videocaptioner subtitle input.srt --translator google --target-language en --layout target-above -o translated.srt
 
 # Free Google → Japanese, translation only (discard original text)
 videocaptioner subtitle input.srt --translator google --target-language ja --no-optimize --layout target-only -o output_ja.srt
@@ -61,7 +61,7 @@ videocaptioner subtitle input.srt --translator llm --target-language en --reflec
 
 ```bash
 # Anime-style subtitles (warm color + orange outline), high quality video
-videocaptioner process video.mp4 --asr bijian --translator bing --target-language ja \
+videocaptioner process video.mp4 --asr bijian --translator google --target-language ja \
   --subtitle-mode hard --style anime --quality high -o output_ja.mp4
 
 # Modern rounded background subtitles
@@ -69,7 +69,7 @@ videocaptioner process video.mp4 --asr bijian --translator google --target-langu
   --subtitle-mode hard --render-mode rounded -o output_ko.mp4
 
 # Custom colors: white text with red outline, ultra quality
-videocaptioner process video.mp4 --asr bijian --translator bing --target-language en \
+videocaptioner process video.mp4 --asr bijian --translator google --target-language en \
   --subtitle-mode hard --quality ultra \
   --style-override '{"outline_color": "#ff0000", "primary_color": "#ffffff"}' -o output_en.mp4
 ```
@@ -77,7 +77,7 @@ videocaptioner process video.mp4 --asr bijian --translator bing --target-languag
 ### 5. Subtitle only, output as ASS format (no video synthesis)
 
 ```bash
-videocaptioner process video.mp4 --asr bijian --translator bing --target-language en \
+videocaptioner process video.mp4 --asr bijian --translator google --target-language en \
   --format ass --no-synthesize -o ./output/
 ```
 
@@ -88,7 +88,7 @@ videocaptioner process video.mp4 --asr bijian --translator bing --target-languag
 videocaptioner transcribe video.mp4 --asr bijian -o video.srt
 
 # Step 2: Translate (bilingual, original text above translation)
-videocaptioner subtitle video.srt --translator bing --target-language en --layout source-above -o video_en.srt
+videocaptioner subtitle video.srt --translator google --target-language en --layout source-above -o video_en.srt
 
 # Step 3: Burn into video with rounded background, high quality
 videocaptioner synthesize video.mp4 -s video_en.srt --subtitle-mode hard \
@@ -98,7 +98,7 @@ videocaptioner synthesize video.mp4 -s video_en.srt --subtitle-mode hard \
 ### 7. Process audio file (auto-skips video synthesis)
 
 ```bash
-videocaptioner process podcast.mp3 --asr bijian --translator bing --target-language en -o ./output/
+videocaptioner process podcast.mp3 --asr bijian --translator google --target-language en -o ./output/
 ```
 
 ### 8. Transcribe other languages (whisper-api)
@@ -127,7 +127,7 @@ videocaptioner synthesize video.mp4 -s subtitle.srt --subtitle-mode hard \
 | Command | Purpose |
 |---------|---------|
 | `transcribe` | Speech → subtitles. Engines: `bijian`(free) `jianying`(free) `whisper-api` `whisper-cpp` |
-| `subtitle` | Optimize (LLM) and/or translate (LLM/Bing/Google) subtitle files |
+| `subtitle` | Optimize (LLM) and/or translate (LLM/Google/MyMemory) subtitle files |
 | `synthesize` | Burn subtitles into video with customizable styles |
 | `process` | Full pipeline: transcribe → optimize → translate → synthesize |
 | `download` | Download video from YouTube, Bilibili, etc. |
@@ -168,6 +168,6 @@ BCP 47 codes: `zh-Hans` `zh-Hant` `en` `ja` `ko` `fr` `de` `es` `ru` `pt` `it` `
 ## Tips
 
 - Use `-q` for scripting (stdout = result path only)
-- Bing/Google translation is free, no API key needed
+- Google/MyMemory translation is free, no API key needed
 - `bijian`/`jianying` ASR is free but only supports Chinese & English
 - Run `videocaptioner style` to see all style presets

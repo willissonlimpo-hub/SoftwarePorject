@@ -8,7 +8,7 @@ class TranslatorType(Enum):
 
     OPENAI = "openai"
     GOOGLE = "google"
-    BING = "bing"
+    MYMEMORY = "mymemory"
     DEEPLX = "deeplx"
 
 
@@ -111,53 +111,6 @@ GOOGLE_LANG_MAP = {
     TargetLanguage.PERSIAN: "fa",
 }
 
-# Bing Translator 语言代码映射
-BING_LANG_MAP = {
-    # 中文
-    TargetLanguage.SIMPLIFIED_CHINESE: "zh-Hans",
-    TargetLanguage.TRADITIONAL_CHINESE: "zh-Hant",
-    # 英语
-    TargetLanguage.ENGLISH: "en",
-    TargetLanguage.ENGLISH_US: "en",
-    TargetLanguage.ENGLISH_UK: "en",
-    # 亚洲语言
-    TargetLanguage.JAPANESE: "ja",
-    TargetLanguage.KOREAN: "ko",
-    TargetLanguage.CANTONESE: "yue",
-    TargetLanguage.THAI: "th",
-    TargetLanguage.VIETNAMESE: "vi",
-    TargetLanguage.INDONESIAN: "id",
-    TargetLanguage.MALAY: "ms",
-    TargetLanguage.TAGALOG: "fil",
-    # 欧洲语言
-    TargetLanguage.FRENCH: "fr",
-    TargetLanguage.GERMAN: "de",
-    TargetLanguage.SPANISH: "es",
-    TargetLanguage.SPANISH_LATAM: "es",
-    TargetLanguage.RUSSIAN: "ru",
-    TargetLanguage.PORTUGUESE: "pt",
-    TargetLanguage.PORTUGUESE_BR: "pt",
-    TargetLanguage.PORTUGUESE_PT: "pt-PT",
-    TargetLanguage.ITALIAN: "it",
-    TargetLanguage.DUTCH: "nl",
-    TargetLanguage.POLISH: "pl",
-    TargetLanguage.TURKISH: "tr",
-    TargetLanguage.GREEK: "el",
-    TargetLanguage.CZECH: "cs",
-    TargetLanguage.SWEDISH: "sv",
-    TargetLanguage.DANISH: "da",
-    TargetLanguage.FINNISH: "fi",
-    TargetLanguage.NORWEGIAN: "nb",
-    TargetLanguage.HUNGARIAN: "hu",
-    TargetLanguage.ROMANIAN: "ro",
-    TargetLanguage.BULGARIAN: "bg",
-    TargetLanguage.UKRAINIAN: "uk",
-    # 中东语言
-    TargetLanguage.ARABIC: "ar",
-    TargetLanguage.HEBREW: "he",
-    TargetLanguage.PERSIAN: "fa",
-}
-
 # DeepL 语言代码映射
 DEEPL_LANG_MAP = {
     # 中文
@@ -204,14 +157,14 @@ def get_language_code(target_language: TargetLanguage, translator_type: str) -> 
 
     Args:
         target_language: 目标语言枚举
-        translator_type: 翻译器类型（google/bing/deeplx）
+        translator_type: 翻译器类型（google/mymemory/deeplx）
 
     Returns:
         语言代码字符串
     """
     lang_map = {
         "google": GOOGLE_LANG_MAP,
-        "bing": BING_LANG_MAP,
+        "mymemory": GOOGLE_LANG_MAP,
         "deeplx": DEEPL_LANG_MAP,
     }
 

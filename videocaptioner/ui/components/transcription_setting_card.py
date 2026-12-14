@@ -10,6 +10,8 @@ from PyQt5.QtWidgets import (
 
 from videocaptioner.core.entities import (
     TranscribeModelEnum,
+    get_transcribe_model_display_name,
+    resolve_transcribe_model,
 )
 from videocaptioner.core.utils.platform_utils import is_macos
 from videocaptioner.ui.common.config import cfg
@@ -77,15 +79,19 @@ class TranscriptionSettingCard(QWidget):
             self.summary_labels,
             [cfg.transcribe_model, cfg.transcribe_language, cfg.transcribe_output_format],
         ):
-            widget.setText(str(item.value.value))
+            if isinstance(item.value, TranscribeModelEnum):
+                widget.setText(get_transcribe_model_display_name(item.value))
+            else:
+                widget.setText(str(item.value.value))
 
     def on_model_changed(self, value):
         # 切换对应的设置界面
-        if value == TranscribeModelEnum.WHISPER_CPP.value:
+        model = resolve_transcribe_model(value)
+        if model == TranscribeModelEnum.WHISPER_CPP:
             self.stacked_widget.setCurrentWidget(self.whisper_cpp_widget)
-        elif value == TranscribeModelEnum.WHISPER_API.value:
+        elif model == TranscribeModelEnum.WHISPER_API:
             self.stacked_widget.setCurrentWidget(self.whisper_api_widget)
-        elif value == TranscribeModelEnum.FASTER_WHISPER.value:
+        elif model == TranscribeModelEnum.FASTER_WHISPER:
             self.stacked_widget.setCurrentWidget(self.faster_whisper_widget)
         else:
             self.stacked_widget.setCurrentWidget(self.empty_widget)
