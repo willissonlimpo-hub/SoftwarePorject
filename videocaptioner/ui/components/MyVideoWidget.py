@@ -10,6 +10,7 @@ from PyQt5.QtGui import QIcon
 from PyQt5.QtWidgets import QApplication, QHBoxLayout, QVBoxLayout, QWidget
 
 # from qfluentwidgets.multimedia.media_player import MediaPlayer, MediaPlayerBase
+from qfluentwidgets import ComboBox
 from qfluentwidgets.common.icon import FluentIcon
 from qfluentwidgets.common.style_sheet import FluentStyleSheet
 from qfluentwidgets.components.widgets.label import CaptionLabel
@@ -49,6 +50,7 @@ class MediaPlayerBase(QObject):
     sourceChanged = pyqtSignal(QUrl)
     volumeChanged = pyqtSignal(int)
     mutedChanged = pyqtSignal(bool)
+    subtitleTracksChanged = pyqtSignal(list, int)
 
     def __init__(self, parent=None):
         super().__init__(parent=parent)
@@ -157,10 +159,17 @@ class MediaPlayer(MediaPlayerBase):
         self._last_position = 0
         self._last_duration = 0
         self._last_volume = 100
+        self._last_subtitle_state = None
 
     def _on_timer_update(self):
         """定时更新状态并发送信号"""
         if self._player:
+            tracks = self.get_subtitle_tracks()
+            selected = self._player.video_get_spu()
+            state = (tracks, selected)
+            if state != self._last_subtitle_state:
+                self._last_subtitle_state = state
+                self.subtitleTracksChanged.emit(tracks, selected)
             # 更新位置
             position = self._player.get_time()
             if position != self._last_position:
@@ -375,12 +384,9 @@ class MediaPlayer(MediaPlayerBase):
         if not self._player:
             return []
 
-        tracks = []
-        spu_count = self._player.video_get_spu_count()
-        for i in range(spu_count):
-            track_info = self._player.video_get_spu_description()[i]
-            tracks.append(track_info)
-        return tracks
+        tracks = self._player.video_get_spu_description() or []
+        return [(int(track_id), name.decode("utf-8", errors="replace")
+                 if isinstance(name, bytes) else str(name)) for track_id, name in tracks]
 
     def set_subtitle_track(self, track_id: int):
         """设置当前使用的字幕轨道
@@ -522,6 +528,14 @@ class MyVideoWidget(QWidget):
         # 设置新的播放器
         self.playBar.setMediaPlayer(self.vlc_player)  # type: ignore
         self.playBar.setVolume(80)
+        self.subtitleCombo = ComboBox(self)
+        self.subtitleCombo.setMinimumWidth(156)
+        self.subtitleCombo.setAccessibleName("字幕开关与字幕轨")
+        self.subtitleCombo.setToolTip("关闭字幕或选择内嵌字幕轨")
+        self.subtitleCombo.currentIndexChanged.connect(self._select_subtitle)
+        self.playBar.rightButtonLayout.addWidget(self.subtitleCombo)
+        self.vlc_player.subtitleTracksChanged.connect(self._refresh_subtitles)
+        self._refresh_subtitles([], -1)
         self.vlc_player.setVideoOutput(self.videoWidget)
         FluentStyleSheet.MEDIA_PLAYER.apply(self)
 
@@ -538,6 +552,23 @@ class MyVideoWidget(QWidget):
 
         # 连接 SignalBus 信号
         self._connectSignals()
+
+    def _refresh_subtitles(self, tracks, selected):
+        self.subtitleCombo.blockSignals(True)
+        self.subtitleCombo.clear()
+        self.subtitleCombo.addItem("关闭字幕", userData=-1)
+        for track_id, name in tracks:
+            if track_id >= 0:
+                self.subtitleCombo.addItem(name or "字幕", userData=track_id)
+        index = self.subtitleCombo.findData(selected)
+        self.subtitleCombo.setCurrentIndex(max(0, index))
+        self.subtitleCombo.setEnabled(self.subtitleCombo.count() > 1)
+        self.subtitleCombo.setToolTip("关闭字幕或选择字幕轨" if len(tracks) > 1 else "未检测到可切换的字幕轨；压制字幕无法关闭")
+        self.subtitleCombo.blockSignals(False)
+
+    def _select_subtitle(self, index):
+        if index >= 0:
+            self.vlc_player.set_subtitle_track(self.subtitleCombo.itemData(index))
 
     def _connectSignals(self):
         """连接 SignalBus 的信号"""
@@ -561,6 +592,7 @@ class MyVideoWidget(QWidget):
             url: 视频文件的 QUrl
         """
         self.setWindowTitle(url.fileName())
+        self._refresh_subtitles([], -1)
         self.vlc_player.setSource(url)
         if self.subtitle_file:
             self.vlc_player.add_subtitle(self.subtitle_file)
