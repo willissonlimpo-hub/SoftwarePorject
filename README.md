@@ -87,7 +87,16 @@ uv run pytest tests/test_asr/ tests/test_subtitle/ -q
 uv run --with pyinstaller --with static-ffmpeg python scripts/build_desktop.py
 ```
 
-构建产物位于 `dist/` 和 `artifacts/`。本仓库暂未发布“智幕”安装包，可先从源码运行。
+Windows 建议将 Python 构建环境放在不含中文的路径中。构建需要 64 位 VLC 运行库（包含 `libvlc.dll`、`libvlccore.dll` 和 `plugins/`）。可安装 VLC 后构建，或指定解压后的目录：
+
+```powershell
+uv run --with pyinstaller --with static-ffmpeg python scripts/build_desktop.py --vlc-dir "C:\Program Files\VideoLAN\VLC"
+uv run python scripts/smoke_desktop.py dist/VideoCaptioner
+```
+
+构建产物位于 `dist/VideoCaptioner/`，压缩包位于 `artifacts/`。Windows 程序包已包含 Python、FFmpeg、FFprobe、VLC 和默认字体。完整解压后双击 `VideoCaptioner.exe` 启动界面；`VideoCaptioner-CLI.exe` 用于命令行。请保留同目录下的 `_internal/`，不要只复制 EXE。
+
+个人设置、导入字体、模型和日志保存在用户数据目录；在线识别、翻译等服务仍需按所选服务配置网络和 API，离线识别模型按需下载。
 
 问题反馈：[GitHub Issues](https://github.com/willissonlimpo-hub/SoftwarePorject/issues)。
 

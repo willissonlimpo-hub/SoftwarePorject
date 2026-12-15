@@ -134,5 +134,8 @@ for _path in [FASTER_WHISPER_PATH, BIN_PATH, BUNDLED_BIN_PATH]:
     if _path.exists():
         os.environ["PATH"] = str(_path) + os.pathsep + os.environ["PATH"]
 
-if (BIN_PATH / "vlc").exists():
-    os.environ["PYTHON_VLC_MODULE_PATH"] = str(BIN_PATH / "vlc")
+for _vlc_path in (BIN_PATH / "vlc", BUNDLED_BIN_PATH / "vlc"):
+    if (_vlc_path / "libvlc.dll").exists():
+        os.environ["PYTHON_VLC_MODULE_PATH"] = str(_vlc_path)
+        os.environ["VLC_PLUGIN_PATH"] = str(_vlc_path / "plugins")
+        break

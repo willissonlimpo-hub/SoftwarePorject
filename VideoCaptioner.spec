@@ -5,7 +5,7 @@ import os
 import sys
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_submodules, copy_metadata
 
 block_cipher = None
 
@@ -30,6 +30,8 @@ runtime_bin = RUNTIME_DIR / "resource" / "bin"
 if runtime_bin.exists():
     datas.append(_data(runtime_bin, "resource/bin"))
 
+datas += copy_metadata("modelscope")
+
 hiddenimports = [
     "PyQt5",
     "PyQt5.QtCore",
@@ -39,6 +41,9 @@ hiddenimports = [
     "PyQt5.QtMultimediaWidgets",
     "PyQt5.QtSvg",
     "PyQt5.sip",
+    "vlc",
+    "modelscope.hub.callback",
+    "modelscope.hub.snapshot_download",
     "openai",
     "requests",
     "edge_tts",
@@ -100,7 +105,8 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=True,
-    console=True,
+    console=sys.platform != "win32",
+    icon=str(RUNTIME_DIR / "app-icon.ico") if sys.platform == "win32" else None,
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,
@@ -108,8 +114,21 @@ exe = EXE(
     entitlements_file=None,
 )
 
+# The GUI starts without a terminal; a companion executable preserves CLI output.
+executables = [exe]
+if sys.platform == "win32":
+    executables.append(EXE(
+        pyz,
+        a.scripts,
+        [],
+        exclude_binaries=True,
+        name="VideoCaptioner-CLI",
+        console=True,
+        icon=str(RUNTIME_DIR / "app-icon.ico"),
+    ))
+
 coll = COLLECT(
-    exe,
+    *executables,
     a.binaries,
     a.zipfiles,
     a.datas,

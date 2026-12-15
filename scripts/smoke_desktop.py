@@ -23,7 +23,7 @@ def _find_executable(bundle: Path) -> Path:
         return bundle
     candidates = []
     if platform.system() == "Windows":
-        candidates.append(bundle / "VideoCaptioner.exe")
+        candidates.extend([bundle / "VideoCaptioner-CLI.exe", bundle / "VideoCaptioner.exe"])
     else:
         candidates.append(bundle / "VideoCaptioner")
         candidates.append(bundle / "VideoCaptioner.app" / "Contents" / "MacOS" / "VideoCaptioner")
@@ -119,6 +119,12 @@ def main() -> int:
         tmp_path = Path(tmp)
         env = os.environ.copy()
         env["PATH"] = os.defpath
+        # Verify the bundle without borrowing development plugins or user settings.
+        for key in ("PYTHONPATH", "PYTHONHOME", "QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH",
+                    "PYTHON_VLC_MODULE_PATH", "VLC_PLUGIN_PATH"):
+            env.pop(key, None)
+        env["APPDATA"] = str(tmp_path / "Roaming")
+        env["LOCALAPPDATA"] = str(tmp_path / "Local")
         env["VIDEOCAPTIONER_LLM_API_KEY"] = ""
         env["VIDEOCAPTIONER_TTS_API_KEY"] = ""
 

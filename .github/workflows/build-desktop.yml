@@ -56,6 +56,10 @@ jobs:
       - name: Install dependencies
         run: uv sync --frozen
 
+      - name: Install Windows VLC runtime
+        if: runner.os == 'Windows'
+        run: choco install vlc --yes --no-progress --limit-output
+
       - name: Build desktop bundle
         run: uv run --with pyinstaller --with static-ffmpeg python scripts/build_desktop.py --clean
 
