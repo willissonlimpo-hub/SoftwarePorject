@@ -119,7 +119,7 @@ def main() -> int:
         tmp_path = Path(tmp)
         env = os.environ.copy()
         env["PATH"] = os.defpath
-        # Verify the bundle without borrowing development plugins or user settings.
+        # Verify the bundle without borrowing development plugin paths.
         for key in ("PYTHONPATH", "PYTHONHOME", "QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH",
                     "PYTHON_VLC_MODULE_PATH", "VLC_PLUGIN_PATH"):
             env.pop(key, None)
@@ -128,6 +128,8 @@ def main() -> int:
         env["VIDEOCAPTIONER_LLM_API_KEY"] = ""
         env["VIDEOCAPTIONER_TTS_API_KEY"] = ""
 
+        config = tmp_path / "config.toml"
+        config.write_text("", encoding="utf-8")
         video = tmp_path / "sample.mp4"
         subtitle = tmp_path / "sample.srt"
         soft_out = tmp_path / "sample-soft.mp4"
@@ -136,11 +138,13 @@ def main() -> int:
         _create_sample_video(ffmpeg, video)
 
         _run([str(exe), "--version"], env=env)
-        _run([str(exe), "style"], env=env)
-        _run([str(exe), "doctor", "--json"], env=env)
+        _run([str(exe), "style", "--config", str(config)], env=env)
+        _run([str(exe), "doctor", "--json", "--config", str(config)], env=env)
         _run([
             str(exe),
             "synthesize",
+            "--config",
+            str(config),
             str(video),
             "-s",
             str(subtitle),
@@ -153,6 +157,8 @@ def main() -> int:
         _run([
             str(exe),
             "synthesize",
+            "--config",
+            str(config),
             str(video),
             "-s",
             str(subtitle),

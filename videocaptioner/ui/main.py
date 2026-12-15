@@ -8,6 +8,12 @@ import sys
 def main():
     import traceback
 
+    # Windows GUI executables have no console streams; dependency initializers
+    # still expect writable stdout/stderr (for example progress/log handlers).
+    for name in ("stdout", "stderr"):
+        if getattr(sys, name) is None:
+            setattr(sys, name, open(os.devnull, "w", encoding="utf-8"))
+
     from PyQt5.QtCore import Qt, QTranslator
     from PyQt5.QtWidgets import QApplication
 
