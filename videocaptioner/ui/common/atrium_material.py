@@ -91,10 +91,18 @@ def continuous_rect(rect, radius):
 def backdrop_image(width, height, dark=False):
     """Original vector ribbons echo the cream/coral/lilac/blue reference scene."""
     image = QImage(width, height, QImage.Format_RGBA8888)
-    image.fill(QColor("#172130" if dark else "#f5eee7"))
+    image.fill(QColor("#172130" if dark else "#c5d0df"))
     painter = QPainter(image)
     painter.setRenderHint(QPainter.Antialiasing)
     painter.scale(width / 1440, height / 1000)
+    if not dark:
+        # Reserve luminance headroom for white glass faces and edge highlights.
+        # The old near-white corner and bloom erased navigation/option surfaces.
+        base = QLinearGradient(0, 0, 1000, 780)
+        base.setColorAt(0, QColor("#bdccde"))
+        base.setColorAt(0.55, QColor("#cfd8e3"))
+        base.setColorAt(1, QColor("#e9e2dd"))
+        painter.fillRect(QRectF(0, 0, 1440, 1000), base)
     painter.setPen(Qt.NoPen)
     # Sweeping diagonal ribbons make refraction legible without a busy photo.
     layers = (
@@ -117,7 +125,7 @@ def backdrop_image(width, height, dark=False):
         gradient.setColorAt(1, QColor(color))
         painter.fillPath(path, gradient)
     light = QRadialGradient(160, 40, 1200)
-    light.setColorAt(0, QColor(255, 255, 255, 20 if dark else 80))
+    light.setColorAt(0, QColor(255, 255, 255, 20 if dark else 18))
     light.setColorAt(1, QColor(255, 255, 255, 0))
     painter.fillRect(QRectF(0, 0, 1440, 1000), light)
     painter.end()

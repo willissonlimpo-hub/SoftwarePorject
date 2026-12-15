@@ -14,6 +14,7 @@ from videocaptioner.ui.common.atrium_material import (
     material_color,
     palette,
     refract,
+    relative_luminance,
     to_pillow,
 )
 from videocaptioner.ui.common.studio_theme import (
@@ -208,3 +209,37 @@ def test_log_text_uses_regional_ink_without_changing_content(scene, qapp):
     qapp._atrium_ink_filter.refresh()
     assert palette()["text"] in log.styleSheet().split("/* atrium ink */")[-1]
     assert log.toPlainText() == "Export complete: subtitle.srt"
+
+
+@pytest.mark.parametrize("size", [(1080, 760), (1240, 860), (900, 900)])
+def test_light_backdrop_leaves_headroom_for_glass_in_upper_left(qapp, size):
+    image = backdrop_image(*size)
+    # Navigation, heading and top option strip must not sit on near-white.
+    samples = [image.pixelColor(round(size[0] * x), round(size[1] * y))
+               for x, y in [(0.04, 0.08), (0.1, 0.3), (0.38, 0.15), (0.55, 0.23)]]
+    luminances = [relative_luminance(color) for color in samples]
+    assert all(0.78 < value < 0.88 for value in luminances)
+    assert max(luminances) - min(luminances) > 0.02
+
+
+def test_unselected_glass_button_is_distinct_from_light_corner(scene):
+    from qfluentwidgets import PushButton
+
+    button = PushButton("", scene)
+    button.setGeometry(26, 95, 160, 40)
+    polish_controls(scene)
+    button.show()
+    QTest.qWait(60)
+    face = button.grab().toImage()
+    center = button.geometry().center()
+    background = scene.material_image().pixelColor(center)
+    glass = face.pixelColor(face.width() // 2, face.height() // 2)
+    assert relative_luminance(glass) - relative_luminance(background) > 0.06
+
+
+def test_dark_backdrop_is_unchanged(qapp):
+    import hashlib
+
+    # Dark wallpaper is byte-identical to the previous renderer.
+    image = backdrop_image(360, 250, dark=True)
+    assert hashlib.sha256(to_pillow(image).tobytes()).hexdigest() == '29ff66083cabc5f175673e0c0f1a78049ddb0f36b6ee0f4ef9f2aca299ab0476'
