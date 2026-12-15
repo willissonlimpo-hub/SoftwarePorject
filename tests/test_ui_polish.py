@@ -287,3 +287,105 @@ def test_stylesheet_and_font_agree_on_real_heading_weight(qapp):
     finally:
         root.close()
         root.deleteLater()
+
+
+@pytest.mark.parametrize("kind", ["button", "workflow", "checkbox"])
+def test_control_press_feedback_is_interruptible_and_preserves_clicks(qapp, kind, monkeypatch):
+    from PyQt5.QtCore import QEvent
+    from PyQt5.QtWidgets import QPushButton
+
+    from videocaptioner.ui.common.config import cfg
+    from videocaptioner.ui.components.option_controls import ConfigCheckBox
+
+    monkeypatch.setattr(cfg, "save", lambda: None)
+
+    if kind == "button":
+        root = QWidget()
+        control = QPushButton("操作", root)
+        control.resize(140, 40)
+        root.resize(160, 60)
+        studio_theme.polish_controls(root)
+    elif kind == "workflow":
+        root = studio_theme.WorkflowTabs()
+        root.addItem("services", "服务", lambda: None)
+        control = root.items["services"]
+        root.resize(200, 54)
+    else:
+        # Use an isolated config item to avoid changing the user's preferences.
+        from qfluentwidgets import BoolValidator, ConfigItem
+        root = QWidget()
+        control = ConfigCheckBox("选项", ConfigItem("test", "choice", False, BoolValidator()), root)
+        control.resize(140, 40)
+        root.resize(160, 60)
+    clicked = []
+    control.clicked.connect(lambda *args: clicked.append(True))
+    root.show()
+    qapp.processEvents()
+    original = control.geometry()
+    try:
+        QTest.mousePress(control, Qt.LeftButton, pos=control.rect().center())
+        QTest.qWait(60)
+        assert 0 < float(control.property("studioPress")) <= 1
+        QTest.mouseRelease(control, Qt.LeftButton, pos=control.rect().center())
+        assert len(clicked) == 1
+        assert control.property("studioKeyboardFocus") is False
+        QTest.qWait(220)
+        assert float(control.property("studioPress")) == pytest.approx(0)
+        assert control.geometry() == original
+        QTest.mousePress(control, Qt.LeftButton, pos=control.rect().center())
+        QTest.qWait(30)
+        qapp.sendEvent(control, QEvent(QEvent.FocusOut))
+        assert float(control.property("studioPress")) == 0
+        control.setEnabled(False)
+        assert float(control.property("studioPress")) == 0
+        assert float(control.property("studioHover")) == 0
+        control.setEnabled(True)
+        control.setFocus()
+        QTest.keyPress(control, Qt.Key_Space)
+        assert float(control.property("studioPress")) == 1
+        assert control.property("studioKeyboardFocus") is True
+        QTest.keyRelease(control, Qt.Key_Space)
+        assert float(control.property("studioPress")) == 0
+    finally:
+        root.close()
+        root.deleteLater()
+
+
+def test_drag_cancel_and_repeated_press_do_not_stick(qapp):
+    from PyQt5.QtCore import QEvent
+    from PyQt5.QtGui import QMouseEvent
+    from PyQt5.QtWidgets import QPushButton
+
+    root = QWidget()
+    button = QPushButton("操作", root)
+    button.resize(140, 40)
+    root.resize(180, 70)
+    studio_theme.polish_controls(root)
+    clicked = []
+    button.clicked.connect(lambda: clicked.append(True))
+    root.show()
+    qapp.processEvents()
+    try:
+        QTest.mousePress(button, Qt.LeftButton, pos=button.rect().center())
+        QTest.qWait(30)
+        first = float(button.property("studioPress"))
+        event = QMouseEvent(QEvent.MouseMove, QPointF(-10, -10), Qt.NoButton,
+                            Qt.LeftButton, Qt.NoModifier)
+        qapp.sendEvent(button, event)
+        assert float(button.property("studioPress")) == first  # retargets from this frame
+        QTest.qWait(110)
+        assert float(button.property("studioPress")) == 0
+        QTest.mouseRelease(button, Qt.LeftButton, pos=QPoint(-10, -10))
+        assert not clicked
+        for _ in range(4):
+            QTest.mouseClick(button, Qt.LeftButton, pos=button.rect().center())
+        QTest.qWait(220)
+        assert len(clicked) == 4
+        assert float(button.property("studioPress")) == 0
+        assert button._studio_press_animation.state() == 0
+        QTest.mousePress(button, Qt.RightButton)
+        assert float(button.property("studioPress")) == 0
+        QTest.mouseRelease(button, Qt.RightButton)
+    finally:
+        root.close()
+        root.deleteLater()

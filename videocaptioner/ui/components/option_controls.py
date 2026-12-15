@@ -7,8 +7,8 @@ from qfluentwidgets import CheckBox, ComboBox
 
 from videocaptioner.ui.common.config import cfg
 from videocaptioner.ui.common.studio_theme import (
-    animate_control_hover,
     colors,
+    control_interaction_event,
     label,
     paint_control_surface,
     studio_font,
@@ -76,13 +76,9 @@ class ConfigCheckBox(CheckBox):
     def hitButton(self, pos):
         return self.rect().contains(pos)
 
-    def enterEvent(self, event):
-        super().enterEvent(event)
-        animate_control_hover(self, True)
-
-    def leaveEvent(self, event):
-        super().leaveEvent(event)
-        animate_control_hover(self, False)
+    def event(self, event):
+        control_interaction_event(self, event)
+        return super().event(event)
 
     def paintEvent(self, event):
         painter = QPainter(self)

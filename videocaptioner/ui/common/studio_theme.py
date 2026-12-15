@@ -411,24 +411,120 @@ def _paint_primary_toggle_content(button, painter):
         painter.drawText(label_rect, alignment, text)
 
 
-def animate_control_hover(widget, hovered):
-    """Interruptible 140 ms mouse feedback; keyboard focus stays immediate."""
-    animation = getattr(widget, "_studio_hover_animation", None)
+def _animate_control_state(widget, name, target, duration=140, immediate=False):
+    """Retarget from the current frame, without queued or perpetual animations."""
+    attribute = "_studio_" + name.lower() + "_animation"
+    animation = getattr(widget, attribute, None)
     if animation is None:
         animation = QVariantAnimation(widget)
-        animation.setDuration(140)
         animation.setEasingCurve(QEasingCurve.OutCubic)
 
         def update(value):
-            widget.setProperty("studioHover", value)
+            widget.setProperty("studio" + name, value)
             widget.update()
 
         animation.valueChanged.connect(update)
-        widget._studio_hover_animation = animation
+        setattr(widget, attribute, animation)
+    if not immediate and animation.state() == QVariantAnimation.Running and animation.endValue() == target:
+        return
     animation.stop()
-    animation.setStartValue(float(widget.property("studioHover") or 0))
-    animation.setEndValue(1.0 if hovered and widget.isEnabled() else 0.0)
+    current = float(widget.property("studio" + name) or 0)
+    if immediate or abs(current - target) < 0.001:
+        widget.setProperty("studio" + name, target)
+        widget.update()
+        return
+    animation.setDuration(duration)
+    animation.setStartValue(current)
+    animation.setEndValue(target)
     animation.start()
+
+
+def animate_control_hover(widget, hovered):
+    _animate_control_state(widget, "Hover", float(hovered and widget.isEnabled()))
+
+
+def control_interaction_event(widget, event):
+    """Visual feedback only; Qt retains click, drag, menu and keyboard semantics."""
+    kind = event.type()
+    if kind in (QEvent.Hide, QEvent.EnabledChange, QEvent.WindowDeactivate):
+        _animate_control_state(widget, "Press", 0.0, immediate=True)
+        _animate_control_state(widget, "Hover", 0.0, immediate=True)
+    elif kind == QEvent.FocusOut:
+        _animate_control_state(widget, "Press", 0.0, immediate=True)
+    elif kind in (QEvent.Enter, QEvent.Leave):
+        animate_control_hover(widget, kind == QEvent.Enter)
+        if kind == QEvent.Leave:
+            _animate_control_state(widget, "Press", 0.0, 160)
+    elif widget.isEnabled():
+        if kind == QEvent.MouseButtonPress and event.button() == Qt.LeftButton:
+            widget.setProperty("studioKeyboardFocus", False)
+            _animate_control_state(widget, "Press", 1.0, 80)
+        elif kind == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton:
+            _animate_control_state(widget, "Press", 0.0, 180)
+        elif kind == QEvent.MouseMove and event.buttons() & Qt.LeftButton:
+            _animate_control_state(widget, "Press", float(widget.rect().contains(event.pos())), 80)
+        elif kind in (QEvent.KeyPress, QEvent.KeyRelease):
+            if event.key() in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter):
+                widget.setProperty("studioKeyboardFocus", True)
+                _animate_control_state(widget, "Press", float(kind == QEvent.KeyPress), immediate=True)
+    if kind == QEvent.FocusIn:
+        widget.setProperty("studioKeyboardFocus", event.reason() != Qt.MouseFocusReason)
+    if kind in (QEvent.FocusIn, QEvent.FocusOut):
+        widget.update()
+
+
+def _blend_color(first, second, amount):
+    a, b = QColor(first), QColor(second)
+    return QColor(*(round(x + (y - x) * amount) for x, y in zip(a.getRgb(), b.getRgb())))
+
+
+def paint_control_feedback(widget, painter, rect, primary=False, selected=False, pressed=False,
+                           face=True):
+    """Bounded gradient rim and surface compression keep text on native pixels."""
+    enabled = widget.isEnabled()
+    hover = float(widget.property("studioHover") or 0) if enabled else 0
+    press = float(widget.property("studioPress") or 0) if enabled else 0
+    if widget.property("studioPress") is None and enabled:
+        press = float(pressed)
+    rect = rect.adjusted(0.7 * press, 0.7 * press, -0.7 * press, -0.7 * press)
+    path = continuous_rect(rect, rect.height() / 2)
+    c = colors(widget)
+    if face:
+        gradient = QLinearGradient(rect.topLeft(), rect.bottomRight())
+        if primary:
+            top = _blend_color(QColor(ACCENT).lighter(119), ACCENT_HOVER, hover * 0.55)
+            bottom = QColor(ACCENT).darker(112)
+            top = _blend_color(top, ACCENT_PRESSED, press * 0.7)
+            bottom = _blend_color(bottom, QColor(ACCENT_PRESSED).darker(112), press)
+        else:
+            base = material_color(c["selected"] if selected else c["hover"])
+            top, bottom = QColor(base), QColor(base)
+            strength = 1.0 if selected else hover * 0.8 + press * 0.6
+            top.setAlpha(min(255, round(base.alpha() * strength * (1.25 - press * 0.25))))
+            bottom.setAlpha(min(255, round(base.alpha() * strength * (0.48 + press * 0.5))))
+        gradient.setColorAt(0, top)
+        gradient.setColorAt(1, bottom)
+        painter.fillPath(path, gradient)
+    intensity = min(1.0, hover * 0.8 + press * 0.65)
+    if intensity or selected or primary:
+        edge = QLinearGradient(
+            rect.topLeft() + QPointF(rect.width() * press * 0.22, 0), rect.bottomRight()
+        )
+        edge.setColorAt(0, QColor(255, 255, 255, round(110 + 105 * intensity)))
+        edge.setColorAt(0.38 + 0.18 * hover, QColor(143, 199, 255, round(50 + 110 * intensity)))
+        edge.setColorAt(1, QColor(10, 132, 255, round(75 + 90 * intensity)))
+        painter.setBrush(Qt.NoBrush)
+        if intensity:
+            # A few translucent strokes replace costly shadow/blur effects.
+            for width, alpha in ((4.5, 18), (2.8, 30)):
+                painter.setPen(QPen(QColor(68, 157, 255, round(alpha * intensity)), width))
+                painter.drawPath(path)
+        painter.setPen(QPen(edge, 1.1 + 0.3 * intensity))
+        painter.drawPath(path)
+    if widget.hasFocus() and enabled and widget.property("studioKeyboardFocus") is not False:
+        painter.setPen(QPen(QColor(ACCENT), 1.6))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawPath(continuous_rect(rect.adjusted(2, 2, -2, -2), rect.height() / 2 - 2))
 
 
 def paint_control_face(painter, rect, radius, c):
@@ -453,44 +549,16 @@ def paint_control_face(painter, rect, radius, c):
 
 
 def paint_control_surface(widget, painter, primary=False, selected=False, pressed=False):
-    """Capsule lens with neutral interaction light and a single blue action."""
-    c = colors(widget)
-    enabled = widget.isEnabled()
-    hover = float(widget.property("studioHover") or 0) if enabled else 0
-    radius = (widget.height() - 2) / 2
+    """Capsule glass, gradient body, and smooth mouse feedback in both themes."""
     painter.save()
-    if not enabled:
-        painter.setOpacity(0.60)
+    painter.setRenderHint(QPainter.Antialiasing)
+    if not widget.isEnabled():
+        painter.setOpacity(0.45)
+    radius = (widget.height() - 2) / 2
     paint_glass(widget, painter, radius)
-    rect = QRectF(widget.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
-    path = continuous_rect(rect, radius)
-    paint_control_face(painter, rect, radius, c)
-    if primary and enabled:
-        color = ACCENT_PRESSED if pressed else ACCENT_HOVER if hover > 0.1 else ACCENT
-        face = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-        face.setColorAt(0, QColor(color).lighter(108))
-        face.setColorAt(1, QColor(color))
-        painter.fillPath(path, face)
-    elif (selected or pressed) and enabled:
-        painter.fillPath(path, material_color(c["selected" if selected else "pressed"]))
-    elif hover:
-        light = material_color(c["hover"])
-        light.setAlpha(round(light.alpha() * hover))
-        painter.fillPath(path, light)
-    if hover > 0.01:
-        painter.setPen(QPen(QColor(255, 255, 255, round(120 * hover)), 1.4))
-        painter.setBrush(Qt.NoBrush)
-        painter.drawPath(path)
-    if selected and enabled:
-        border = QColor(ACCENT)
-        border.setAlpha(150)
-        painter.setPen(QPen(border, 1))
-        painter.setBrush(Qt.NoBrush)
-        painter.drawPath(path)
-    if widget.hasFocus() and enabled:
-        painter.setPen(QPen(QColor(ACCENT), 1.6))
-        painter.setBrush(Qt.NoBrush)
-        painter.drawPath(continuous_rect(rect.adjusted(1, 1, -1, -1), radius - 1))
+    rect = QRectF(widget.rect()).adjusted(2, 2, -2, -2)
+    paint_control_face(painter, rect, radius, colors(widget))
+    paint_control_feedback(widget, painter, rect, primary, selected, pressed)
     painter.restore()
 
 
@@ -520,16 +588,7 @@ class GlassInputFilter(QObject):
 
 class GlassButtonFilter(QObject):
     def eventFilter(self, obj, event):
-        if event.type() in (QEvent.Enter, QEvent.Leave):
-            animate_control_hover(obj, event.type() == QEvent.Enter)
-        if event.type() in (
-            QEvent.FocusIn,
-            QEvent.FocusOut,
-            QEvent.MouseButtonPress,
-            QEvent.MouseButtonRelease,
-            QEvent.EnabledChange,
-        ):
-            obj.update()
+        control_interaction_event(obj, event)
         if event.type() == QEvent.Paint:
             painter = QPainter(obj)
             paint_control_surface(
@@ -940,6 +999,10 @@ class StudioPopupFilter(QObject):
 class WorkflowTabButton(QToolButton):
     """Workflow tab whose icon and label share one centered content box."""
 
+    def event(self, event):
+        control_interaction_event(self, event)
+        return super().event(event)
+
     def paintEvent(self, event):
         option = QStyleOptionToolButton()
         self.initStyleOption(option)
@@ -947,6 +1010,9 @@ class WorkflowTabButton(QToolButton):
         option.icon = QIcon()
         painter = QStylePainter(self)
         painter.drawComplexControl(QStyle.CC_ToolButton, option)
+        painter.setRenderHint(QPainter.Antialiasing)
+        paint_control_feedback(self, painter, QRectF(self.rect()).adjusted(2, 2, -2, -2),
+                               selected=False, pressed=self.isDown())
 
         text = self.text()
         icon = self.icon()
@@ -1106,12 +1172,8 @@ class WorkflowTabs(GlassPanel):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         rect = self._indicator_rect.adjusted(0.5, 0.5, -0.5, -0.5)
-        painter.fillPath(
-            continuous_rect(rect, rect.height() / 2), material_color(colors(self)["selected"])
-        )
-        painter.setPen(QPen(QColor(255, 255, 255, 170), 1))
-        painter.setBrush(Qt.NoBrush)
-        painter.drawPath(continuous_rect(rect, rect.height() / 2))
+        paint_control_feedback(self, painter, rect, selected=True)
+        painter.end()
 
 
 class EmptyTableState(QLabel):
