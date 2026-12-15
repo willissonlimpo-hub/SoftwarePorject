@@ -1,0 +1,14 @@
+[package]
+name = "rust-client"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts"] }
+rust-glass = { path = "../../rust-glass/crates/rust-glass" }
+
+[profile.dev.package."*"]
+opt-level = 3

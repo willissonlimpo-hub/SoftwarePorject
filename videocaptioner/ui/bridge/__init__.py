@@ -1,0 +1,1 @@
+"""Hidden Qt bridge service."""

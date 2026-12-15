@@ -357,13 +357,18 @@ class BatchProcessThread(QThread):
 
     def stop_all(self):
         self.is_running = False
-        # 停止所有线程
-        for thread in self.threads:
-            if hasattr(thread, "stop"):
-                thread.stop()  # type: ignore
-            thread.wait()  # 等待线程结束
+        threads = list(self.threads)
         self.threads.clear()
         self.current_tasks.clear()
-        # 清空任务队列
         with self.task_queue.mutex:
             self.task_queue.queue.clear()
+        # Active engines have no common cancellation API; request stop when
+        # available and never block the main thread waiting for them.
+        for thread in threads:
+            if not thread.isRunning():
+                continue
+            if hasattr(thread, "stop"):
+                try:
+                    thread.stop()  # type: ignore
+                except Exception:
+                    logger.exception("停止批量任务线程失败")
