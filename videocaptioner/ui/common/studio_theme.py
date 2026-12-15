@@ -1,10 +1,11 @@
 """Shared native glass surfaces, controls, and typography for Zhimu."""
 
 import os
+import weakref
 from functools import lru_cache
 from pathlib import Path
 
-from PIL import Image, ImageFilter
+from PyQt5 import sip
 from PyQt5.QtCore import (
     QEasingCurve,
     QEvent,
@@ -14,6 +15,7 @@ from PyQt5.QtCore import (
     QRectF,
     QSize,
     Qt,
+    QTimer,
     QVariantAnimation,
 )
 from PyQt5.QtGui import (
@@ -26,17 +28,20 @@ from PyQt5.QtGui import (
     QLinearGradient,
     QPainter,
     QPainterPath,
+    QPalette,
     QPen,
     QPixmap,
-    QRadialGradient,
+    QRegion,
 )
 from PyQt5.QtWidgets import (
+    QAbstractItemView,
     QAbstractSpinBox,
     QApplication,
     QButtonGroup,
     QGraphicsDropShadowEffect,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QSizePolicy,
     QStyle,
@@ -51,6 +56,7 @@ from qfluentwidgets import (
     ColorDialog,
     ComboBox,
     FluentIcon,
+    InfoBar,
     LineEdit,
     MessageBoxBase,
     PrimaryPushButton,
@@ -68,98 +74,33 @@ from qfluentwidgets.common.icon import FluentIconBase, Icon, drawIcon
 from qfluentwidgets.common.style_sheet import CustomStyleSheet, addStyleSheet
 
 from videocaptioner.config import RESOURCE_PATH
-
-# Radix Colors sRGB scales. Steps 1–2 backgrounds, 3–5 states,
-# 6–8 borders, 9–10 solid actions, 11–12 text.
-SLATE = (
-    "#fcfcfd",
-    "#f9f9fb",
-    "#f0f0f3",
-    "#e8e8ec",
-    "#e0e1e6",
-    "#d9d9e0",
-    "#cdced6",
-    "#b9bbc6",
-    "#8b8d98",
-    "#80838d",
-    "#60646c",
-    "#1c2024",
-)
-SLATE_DARK = (
-    "#111113",
-    "#18191b",
-    "#212225",
-    "#272a2d",
-    "#2e3135",
-    "#363a3f",
-    "#43484e",
-    "#5a6169",
-    "#696e77",
-    "#777b84",
-    "#b0b4ba",
-    "#edeef0",
-)
-INDIGO = (
-    "#fdfdfe",
-    "#f7f9ff",
-    "#edf2fe",
-    "#e1e9ff",
-    "#d2deff",
-    "#c1d0ff",
-    "#abbdf9",
-    "#8da4ef",
-    "#3e63dd",
-    "#3358d4",
-    "#3a5bc7",
-    "#1f2d5c",
-)
-INDIGO_DARK = (
-    "#11131f",
-    "#141726",
-    "#182449",
-    "#1d2e62",
-    "#253974",
-    "#304384",
-    "#3a4f97",
-    "#435db1",
-    "#3e63dd",
-    "#5472e4",
-    "#9eb1ff",
-    "#d6e1ff",
+from videocaptioner.ui.common.atrium_material import (
+    ACCENT,
+    ACCENT_HOVER,
+    ACCENT_PRESSED,
+    backdrop_image,
+    continuous_rect,
+    frosted_source,
+    ink_is_dark,
+    material_color,
+    palette,
+    refract,
+    relative_luminance,
+    to_qimage,
 )
 
-
-def _palette(neutral, accent, dark=False):
-    return dict(
-        bg=neutral[1],
-        surface=neutral[0] if not dark else neutral[1],
-        field="rgba(255, 255, 255, 148)" if not dark else "rgba(33, 34, 37, 168)",
-        glass="rgba(255, 255, 255, 84)" if not dark else "rgba(24, 25, 27, 140)",
-        text=neutral[11],
-        muted=neutral[10],
-        border=neutral[5],
-        controlBorder=neutral[6],
-        borderHover=neutral[7],
-        subtle=neutral[2],
-        hover=neutral[3],
-        pressed=neutral[4],
-        tint=accent[2],
-        selected=accent[4],
-        accent=accent[8],
-        accentHover=accent[9],
-        accentText=accent[10],
-        focus=accent[7],
-        success="#218358" if not dark else "#3dd68c",
-        warning="#ab6400" if not dark else "#ffca16",
-        danger="#ce2c31" if not dark else "#ff9592",
-    )
-
-
-LIGHT = _palette(SLATE, INDIGO)
-DARK = _palette(SLATE_DARK, INDIGO_DARK, True)
-FONT_FAMILIES = ["Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC"]
+LIGHT = palette()
+DARK = palette(True)
+FONT_FAMILIES = [
+    "MiSans",
+    "Segoe UI Variable",
+    "Segoe UI",
+    "Microsoft YaHei UI",
+    "Microsoft YaHei",
+    "Noto Sans SC",
+]
 FONT_CSS = "'Noto Sans SC'"
-GUI_RADIUS = 12
+GUI_RADIUS = 24
 WORKFLOW_TAB_ICON_SIZE = 28
 WORKFLOW_TAB_TEXT_SIZE = 18
 WORKFLOW_TAB_CONTENT_GAP = 6
@@ -181,7 +122,15 @@ def initialize_fonts():
         app.installEventFilter(app._studio_popup_filter)
     installed = set(QFontDatabase().families())
     FONT_FAMILIES = [
-        name for name in ("Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC")
+        name
+        for name in (
+            "MiSans",
+            "Segoe UI Variable",
+            "Segoe UI",
+            "Microsoft YaHei UI",
+            "Microsoft YaHei",
+            "Noto Sans SC",
+        )
         if name in installed
     ]
     FONT_CSS = ", ".join(f"'{name}'" for name in FONT_FAMILIES)
@@ -198,8 +147,29 @@ def studio_font(size=14, weight=QFont.Normal):
     return font
 
 
-def colors():
-    return dict(DARK if isDarkTheme() else LIGHT)
+def colors(widget=None):
+    if widget is None:
+        return dict(DARK if isDarkTheme() else LIGHT)
+    backdrop = _backdrop(widget)
+    if backdrop is None:
+        return dict(DARK if isDarkTheme() else LIGHT)
+    backdrop._prepare_images()
+    point = backdrop.mapFromGlobal(widget.mapToGlobal(widget.rect().center()))
+    image = backdrop._material
+    x = min(max(point.x(), 0), image.width() - 1)
+    y = min(max(point.y(), 0), image.height() - 1)
+    previous = getattr(widget, "_atrium_dark_ink", not isDarkTheme())
+    samples = [
+        relative_luminance(
+            image.pixelColor(
+                min(max(x + dx, 0), image.width() - 1), min(max(y + dy, 0), image.height() - 1)
+            )
+        )
+        for dx, dy in ((0, 0), (-12, 0), (12, 0), (0, -4), (0, 4))
+    ]
+    state = ink_is_dark(sum(samples) / len(samples), previous)
+    widget._atrium_dark_ink = state
+    return dict(LIGHT if state else DARK)
 
 
 def label(text, role="body", parent=None):
@@ -211,107 +181,97 @@ def label(text, role="body", parent=None):
 
 
 def _backdrop(widget):
-    parent = widget.parentWidget()
+    parent = widget
     while parent is not None:
         if isinstance(parent, GlassBackdrop):
             return parent
+        if hasattr(parent, "centralWidget"):
+            root = parent.centralWidget()
+            if isinstance(root, GlassBackdrop):
+                return root
         parent = parent.parentWidget()
-    window = widget.window()
-    if hasattr(window, "centralWidget"):
-        root = window.centralWidget()
-        if isinstance(root, GlassBackdrop):
-            return root
+    # Detached menus/dialogs share the application scene, not a desktop capture.
+    app = QApplication.instance()
+    if app is not None:
+        for window in app.topLevelWidgets():
+            if hasattr(window, "centralWidget"):
+                root = window.centralWidget()
+                if isinstance(root, GlassBackdrop) and window.isVisible():
+                    return root
     return None
 
 
 def glass_tint():
-    return QColor(24, 25, 27, 140) if isDarkTheme() else QColor(255, 255, 255, 84)
+    return QColor(255, 255, 255, 14 if isDarkTheme() else 30)
 
 
-def paint_glass(widget, painter, radius=GUI_RADIUS, bounds=None, tint=None, draw_edge=True):
-    """Sample the cached, blurred wallpaper without blurring panel contents."""
+def paint_glass(widget, painter, radius=24, bounds=None, tint=None, draw_edge=True):
+    """A cached background lens, thin dispersion rim and directional highlight."""
     painter.setRenderHint(QPainter.Antialiasing)
     rect = bounds or QRectF(widget.rect()).adjusted(1, 1, -1, -1)
-    radius = min(float(radius), rect.width() / 2, rect.height() / 2)
-    path = QPainterPath()
-    path.addRoundedRect(rect, radius, radius)
+    path = continuous_rect(rect, radius)
     backdrop = _backdrop(widget)
     painter.save()
     painter.setClipPath(path)
-    if backdrop is not None:
+    if backdrop is not None and widget.width() > 0 and widget.height() > 0:
+        backdrop._prepare_images()
         offset = backdrop.mapFromGlobal(widget.mapToGlobal(QPoint()))
-        painter.drawImage(QPointF(-offset.x(), -offset.y()), backdrop.material_image())
+        key = (
+            id(backdrop),
+            backdrop._material_key,
+            offset.x(),
+            offset.y(),
+            widget.width(),
+            widget.height(),
+            round(radius),
+        )
+        if getattr(widget, "_atrium_lens_key", None) != key:
+            # Edge-extend detached popups so their lens never samples black pixels.
+            x = min(max(offset.x(), 0), max(0, backdrop.width() - widget.width()))
+            y = min(max(offset.y(), 0), max(0, backdrop.height() - widget.height()))
+            source = backdrop._source
+            if widget.width() > source.width or widget.height() > source.height:
+                source = source.resize(
+                    (max(source.width, widget.width()), max(source.height, widget.height()))
+                )
+            widget._atrium_lens = refract(source, (x, y, widget.width(), widget.height()), radius)
+            widget._atrium_lens_key = key
+        painter.drawImage(0, 0, widget._atrium_lens)
     else:
-        painter.fillPath(path, QColor(colors()["surface"]))
+        painter.fillPath(path, material_color(colors()["surface"]))
     painter.fillPath(path, glass_tint() if tint is None else tint)
     painter.restore()
     if draw_edge:
-        edge = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-        edge.setColorAt(0, QColor(255, 255, 255, 42 if isDarkTheme() else 225))
-        edge.setColorAt(1, QColor(255, 255, 255, 16 if isDarkTheme() else 96))
+        edge = QLinearGradient(rect.topLeft(), rect.bottomRight())
+        edge.setColorAt(0, QColor(255, 255, 255, 220))
+        edge.setColorAt(0.35, QColor(230, 248, 255, 90))
+        edge.setColorAt(0.68, QColor(237, 208, 255, 36))
+        edge.setColorAt(1, QColor(255, 255, 255, 130))
+        painter.setBrush(Qt.NoBrush)
         painter.setPen(QPen(edge, 1))
         painter.drawPath(path)
     if widget.property("dragActive"):
-        painter.setPen(QPen(QColor(colors()["focus"]), 2))
-        painter.drawRoundedRect(rect, radius, radius)
+        painter.setPen(QPen(QColor(ACCENT), 2))
+        painter.drawPath(path)
 
 
 class GlassBackdrop(QWidget):
-    """Cache a pale, low-saturation wallpaper and its frosted material."""
+    """Original Atrium-like ribbon scene, with a separately frosted lens source."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._material_key = None
         self._wallpaper = QImage()
         self._material = QImage()
+        self._source = None
 
     def _prepare_images(self):
         key = (self.width(), self.height(), isDarkTheme())
-        if key == self._material_key:
+        if key == self._material_key or min(key[:2]) <= 0:
             return
-        width, height, dark = key
-        if width <= 0 or height <= 0:
-            return
-        image = QImage(width, height, QImage.Format_RGBA8888)
-        image.fill(QColor(colors()["bg"]))
-        painter = QPainter(image)
-        gradient = QLinearGradient(0, 0, 0, height)
-        gradient.setColorAt(0, QColor("#202631" if dark else "#eaf0f7"))
-        gradient.setColorAt(1, QColor("#1d242b" if dark else "#e4ebe9"))
-        painter.fillRect(image.rect(), gradient)
-        # Broad, quiet color fields remain visible through the shared glass tint.
-        clouds = (
-            (0.18, 0.25, 0.66, "#384d67" if dark else "#bfd4eb"),
-            (0.91, 0.35, 0.62, "#454257" if dark else "#d8cce5"),
-            (0.53, 1.02, 0.62, "#304c4b" if dark else "#c7ddd4"),
-            (0.57, 0.02, 0.48, "#3c4148" if dark else "#f4f0e7"),
-        )
-        for x, y, radius, color in clouds:
-            cloud = QRadialGradient(width * x, height * y, width * radius)
-            center = QColor(color)
-            center.setAlpha(180)
-            cloud.setColorAt(0, center)
-            cloud.setColorAt(1, QColor(center.red(), center.green(), center.blue(), 0))
-            painter.fillRect(image.rect(), cloud)
-        # A diffuse silhouette supplies quiet transmitted shadows behind the glass.
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor(98, 120, 148, 35 if dark else 19))
-        painter.drawEllipse(QRectF(width * .70, height * .17, width * .075, height * .12))
-        shoulders = QPainterPath()
-        shoulders.moveTo(width * .65, height * .65)
-        shoulders.cubicTo(width * .64, height * .26, width * .83, height * .26,
-                          width * .84, height * .65)
-        shoulders.closeSubpath()
-        painter.drawPath(shoulders)
-        painter.end()
-        bits = image.constBits()
-        bits.setsize(image.byteCount())
-        wallpaper = Image.frombytes("RGBA", (width, height), bytes(bits))
-        blurred = wallpaper.filter(ImageFilter.GaussianBlur(16))
-        self._material = QImage(
-            blurred.tobytes(), width, height, width * 4, QImage.Format_RGBA8888
-        ).copy()
-        self._wallpaper = self._material
+        self._wallpaper = backdrop_image(*key)
+        self._source = frosted_source(self._wallpaper)
+        self._material = to_qimage(self._source)
         self._material_key = key
 
     def material_image(self):
@@ -324,9 +284,9 @@ class GlassBackdrop(QWidget):
         painter.drawImage(0, 0, self._wallpaper)
 
 
-def studio_icon(icon, size=24, selected=False):
+def studio_icon(icon, size=24, selected=False, widget=None):
     """Render a single, consistently weighted glyph with no decorative tile."""
-    color = colors()["accentText" if selected else "muted"]
+    color = colors(widget)["accentText" if selected else "text"]
     return _line_icon(icon, size, color)
 
 
@@ -348,16 +308,16 @@ def _line_icon(icon, size, color):
 
 
 class GlassPanel(QWidget):
-    def __init__(self, parent=None, radius=GUI_RADIUS):
+    def __init__(self, parent=None, radius=24):
         super().__init__(parent)
-        self.radius = min(float(radius), GUI_RADIUS)
+        self.radius = min(24, radius)
 
     def showEvent(self, event):
         super().showEvent(event)
         if self.graphicsEffect() is None:
             shadow = QGraphicsDropShadowEffect(self)
-            shadow.setBlurRadius(24)
-            shadow.setOffset(0, 5)
+            shadow.setBlurRadius(18)
+            shadow.setOffset(0, 2)
             shadow.setColor(QColor(28, 44, 62, 32 if isDarkTheme() else 18))
             self.setGraphicsEffect(shadow)
 
@@ -370,14 +330,24 @@ class GlassSurfaceFilter(QObject):
     """Apply the same material to existing Fluent cards without replacing controls."""
 
     def eventFilter(self, obj, event):
+        if event.type() in (QEvent.Show, QEvent.Resize) and obj.objectName() == "centerWidget":
+            path = continuous_rect(QRectF(obj.rect()), 24)
+            obj.setMask(QRegion(path.toFillPolygon().toPolygon()))
         if event.type() == QEvent.Paint:
             painter = QPainter(obj)
-            if obj.property("glassRow"):
+            if obj.objectName() == "buttonGroup" and obj.parentWidget().property("panel"):
+                parent = obj.parentWidget()
+                rect = QRectF(parent.rect()).adjusted(1, 1, -1, -1)
+                clip = continuous_rect(rect, 24)
+                clip.translate(-obj.x(), -obj.y())
+                painter.setClipPath(clip)
+                paint_glass(obj, painter, 0, draw_edge=False)
+            elif obj.property("glassRow"):
                 group = obj.parentWidget()
                 rect = QRectF(group.rect()).adjusted(1, 1, -1, -1)
                 rect.setTop(36)
                 clip = QPainterPath()
-                clip.addRoundedRect(rect, GUI_RADIUS, GUI_RADIUS)
+                clip.addRoundedRect(rect, 24, 24)
                 clip.translate(-obj.x(), -obj.y())
                 painter.setClipPath(clip)
                 backdrop = _backdrop(obj)
@@ -388,13 +358,13 @@ class GlassSurfaceFilter(QObject):
                         obj.rect(),
                         glass_tint(),
                     )
-                painter.setPen(QPen(QColor(colors()["border"]), 0.6))
+                painter.setPen(QPen(material_color(colors()["border"]), 0.6))
                 painter.drawLine(20, obj.height() - 1, obj.width() - 20, obj.height() - 1)
             else:
                 rect = QRectF(obj.rect()).adjusted(1, 1, -1, -1)
                 if isinstance(obj, SettingCardGroup):
                     rect.setTop(36)
-                paint_glass(obj, painter, obj.property("glassRadius") or GUI_RADIUS, rect)
+                paint_glass(obj, painter, obj.property("glassRadius") or 24, rect)
             return True
         return super().eventFilter(obj, event)
 
@@ -440,9 +410,11 @@ def animate_control_hover(widget, hovered):
         animation = QVariantAnimation(widget)
         animation.setDuration(140)
         animation.setEasingCurve(QEasingCurve.OutCubic)
+
         def update(value):
             widget.setProperty("studioHover", value)
             widget.update()
+
         animation.valueChanged.connect(update)
         widget._studio_hover_animation = animation
     animation.stop()
@@ -451,69 +423,89 @@ def animate_control_hover(widget, hovered):
     animation.start()
 
 
-def paint_control_surface(widget, painter, *, primary=False, selected=False, pressed=False):
-    """Shared frosted gradient, quiet edge light and visible focus ring."""
-    dark = isDarkTheme()
+def paint_control_surface(widget, painter, primary=False, selected=False, pressed=False):
+    """Capsule lens with neutral interaction light and a single blue action."""
+    c = colors(widget)
     enabled = widget.isEnabled()
     hover = float(widget.property("studioHover") or 0) if enabled else 0
-    primary = primary and enabled
-    selected = selected and enabled
-    radius = min(GUI_RADIUS, widget.width() / 2, widget.height() / 2)
-    painter.setRenderHint(QPainter.Antialiasing)
+    radius = (widget.height() - 2) / 2
     painter.save()
     if not enabled:
-        painter.setOpacity(.55)
-    paint_glass(widget, painter, radius,
-                tint=QColor(24, 25, 30, 115) if dark else QColor(255, 255, 255, 65), draw_edge=False)
+        painter.setOpacity(0.45)
+    paint_glass(widget, painter, radius)
     rect = QRectF(widget.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
-    face = QLinearGradient(rect.topLeft(), rect.bottomRight())
-    if primary:
-        face.setColorAt(0, QColor("#526fe5" if not pressed else "#3c58c8"))
-        face.setColorAt(.55, QColor("#5263d8" if not pressed else "#4353ba"))
-        face.setColorAt(1, QColor("#7660d0" if not pressed else "#624eaf"))
-    elif selected or pressed:
-        face.setColorAt(0, QColor(95, 129, 238, 72 if dark else 42))
-        face.setColorAt(1, QColor(145, 109, 213, 50 if dark else 24))
-    else:
-        face.setColorAt(0, QColor(255, 255, 255, int((20 if dark else 64) + hover * 16)))
-        face.setColorAt(1, QColor(111, 130, 213, int((10 if dark else 12) + hover * 12)))
-    painter.setPen(Qt.NoPen)
-    painter.setBrush(face)
-    painter.drawRoundedRect(rect, radius, radius)
-    if hover > .01:
-        glow = QColor(139, 159, 250, int(24 * hover))
+    path = continuous_rect(rect, radius)
+    if primary and enabled:
+        color = ACCENT_PRESSED if pressed else ACCENT_HOVER if hover > 0.1 else ACCENT
+        face = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+        face.setColorAt(0, QColor(color).lighter(108))
+        face.setColorAt(1, QColor(color))
+        painter.fillPath(path, face)
+    elif (selected or pressed) and enabled:
+        painter.fillPath(path, material_color(c["selected" if selected else "pressed"]))
+    elif hover:
+        light = material_color(c["hover"])
+        light.setAlpha(round(light.alpha() * hover))
+        painter.fillPath(path, light)
+    if hover > 0.01:
+        painter.setPen(QPen(QColor(255, 255, 255, round(120 * hover)), 1.4))
         painter.setBrush(Qt.NoBrush)
-        painter.setPen(QPen(glow, 3))
-        painter.drawRoundedRect(rect.adjusted(.3, .3, -.3, -.3), radius, radius)
-    edge = QLinearGradient(rect.topLeft(), rect.bottomRight())
-    edge.setColorAt(0, QColor(255, 255, 255, 100 if dark else 215))
-    edge.setColorAt(.45, QColor(165, 183, 245, int(45 + hover * 100)))
-    edge.setColorAt(1, QColor(115, 106, 191, 75 if selected else 42))
-    painter.setPen(QPen(edge, 1))
-    painter.setBrush(Qt.NoBrush)
-    painter.drawRoundedRect(rect, radius, radius)
-    if selected:
-        border = QColor(colors()["accent"])
-        border.setAlpha(150 if dark else 100)
+        painter.drawPath(path)
+    if selected and enabled:
+        border = QColor(ACCENT)
+        border.setAlpha(150)
         painter.setPen(QPen(border, 1))
-        painter.drawRoundedRect(rect, radius, radius)
+        painter.setBrush(Qt.NoBrush)
+        painter.drawPath(path)
     if widget.hasFocus() and enabled:
-        painter.setPen(QPen(QColor(colors()["focus"]), 1.6))
-        painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), radius - 1, radius - 1)
+        painter.setPen(QPen(QColor(ACCENT), 1.6))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawPath(continuous_rect(rect.adjusted(1, 1, -1, -1), radius - 1))
     painter.restore()
+
+
+class GlassInputFilter(QObject):
+    def eventFilter(self, obj, event):
+        if event.type() in (QEvent.FocusIn, QEvent.FocusOut):
+            obj.update()
+        if event.type() == QEvent.Paint:
+            painter = QPainter(obj)
+            paint_glass(obj, painter, obj.height() / 2)
+            if obj.hasFocus():
+                painter.setBrush(Qt.NoBrush)
+                painter.setPen(QPen(QColor(ACCENT), 1.5))
+                painter.drawRoundedRect(
+                    QRectF(obj.rect()).adjusted(1, 1, -1, -1),
+                    (obj.height() - 2) / 2,
+                    (obj.height() - 2) / 2,
+                )
+            painter.end()
+            QLineEdit.paintEvent(obj, event)
+            return True
+        return False
 
 
 class GlassButtonFilter(QObject):
     def eventFilter(self, obj, event):
         if event.type() in (QEvent.Enter, QEvent.Leave):
             animate_control_hover(obj, event.type() == QEvent.Enter)
-        if event.type() in (QEvent.FocusIn, QEvent.FocusOut, QEvent.MouseButtonPress,
-                            QEvent.MouseButtonRelease, QEvent.EnabledChange):
+        if event.type() in (
+            QEvent.FocusIn,
+            QEvent.FocusOut,
+            QEvent.MouseButtonPress,
+            QEvent.MouseButtonRelease,
+            QEvent.EnabledChange,
+        ):
             obj.update()
         if event.type() == QEvent.Paint:
             painter = QPainter(obj)
-            paint_control_surface(obj, painter, primary=isinstance(obj, PrimaryPushButton),
-                                  selected=obj.isChecked(), pressed=obj.isDown())
+            paint_control_surface(
+                obj,
+                painter,
+                primary=isinstance(obj, PrimaryPushButton),
+                selected=obj.isChecked(),
+                pressed=obj.isDown(),
+            )
             painter.end()
         return super().eventFilter(obj, event)
 
@@ -532,15 +524,15 @@ def shell_styles():
         QLabel[role='section'], QLabel[role='field'], QLabel[role='cardTitle'],
         QLabel[role='statusValue'] {{ font-size: 14px; font-weight: 500; }}
         QToolButton[studioNav='true'] {{ background: transparent; border: 1px solid transparent;
-            border-radius: {GUI_RADIUS}px; padding: 0 12px; text-align: left; }}
+            border-radius: 23px; padding: 0 12px; text-align: left; }}
         QToolButton[studioNav='true']:hover {{ background: transparent; }}
         QToolButton[studioNav='true']:checked {{ background: transparent; border-color: transparent; color: {c["accentText"]}; font-weight: 500; }}
         QToolButton[studioNav='true']:pressed {{ background: transparent; }}
         QToolButton[studioNav='true']:focus {{ border-color: {c["accent"]}; }}
-        QWidget#dropTarget {{ background: {c["glass"]}; border: 1px dashed {c["border"]}; border-radius: {GUI_RADIUS}px; }}
+        QWidget#dropTarget {{ background: {c["glass"]}; border: 1px dashed {c["border"]}; border-radius: 12px; }}
         QLabel#dropIcon {{ background: transparent; border: none; }}
         QWidget#workflowTabs QToolButton {{ background: transparent; border: 1px solid transparent;
-            border-radius: {GUI_RADIUS}px; color: {c["muted"]}; font-size: 14px; padding: 0 16px; }}
+            border-radius: 12px; color: {c["muted"]}; font-size: 14px; padding: 0 16px; }}
         QWidget#workflowTabs QToolButton:hover {{ color: {c["text"]}; background: transparent; }}
         QWidget#workflowTabs QToolButton:checked {{ background: transparent; color: {c["accentText"]};
             border: 1px solid transparent; font-weight: 500; }}
@@ -548,7 +540,7 @@ def shell_styles():
         QScrollArea {{ background: transparent; border: none; }}
         QScrollArea > QWidget > QWidget {{ background: transparent; }}
         QToolTip {{ font-family: {FONT_CSS}; font-size: 12px; color: {c["text"]}; background: {c["bg"]};
-            border: 1px solid {c["border"]}; border-radius: {GUI_RADIUS}px; padding: 8px; }}
+            border: 1px solid {c["border"]}; border-radius: 8px; padding: 8px; }}
         QMenu {{ font-family: {FONT_CSS}; font-size: 14px; }}
     """
 
@@ -562,7 +554,7 @@ def control_styles(c):
         TransparentDropDownPushButton, PillPushButton, LineEdit, SearchLineEdit,
         TableView, TableWidget, TextEdit, PlainTextEdit, SpinBox, DoubleSpinBox {{
             font-family: {FONT_CSS}; font-size: 14px; color: {c["text"]}; }}
-        QPushButton, PushButton, PrimaryPushButton, DropDownPushButton, ComboBox {{ border-radius: {GUI_RADIUS}px; min-height: 28px; }}
+        QPushButton, PushButton, PrimaryPushButton, DropDownPushButton, ComboBox {{ border-radius: 20px; min-height: 28px; }}
         QPushButton, PushButton, DropDownPushButton, ComboBox {{ background: {c["field"]}; border: 1px solid {c["controlBorder"]};
             color: {c["text"]}; padding: 5px 16px; }}
         ComboBox {{ padding: 5px 36px 5px 16px; }}
@@ -575,30 +567,41 @@ def control_styles(c):
         PrimaryPushButton:pressed {{ background: {primary}; border-color: {c["accent"]}; }}
         PrimaryPushButton:disabled {{ background: {c["subtle"]}; border-color: {c["border"]}; color: {c["muted"]}; }}
         PushButton:focus, PrimaryPushButton:focus, ComboBox:focus {{ border-color: {c["accent"]}; }}
-        QPushButton[controlSize='tool'] {{ min-height: 24px; padding: 5px 12px; border-radius: {GUI_RADIUS}px; }}
-        QPushButton[controlSize='compact'] {{ min-height: 22px; padding: 5px 10px; border-radius: {GUI_RADIUS}px; }}
+        QPushButton[controlSize='tool'] {{ min-height: 24px; padding: 5px 12px; border-radius: 20px; }}
+        QPushButton[controlSize='compact'] {{ min-height: 22px; padding: 5px 10px; border-radius: 17px; }}
         QPushButton[controlSize='primary'] {{ min-height: 30px; padding: 5px 20px; }}
         QPushButton[controlSize='tool'][hasIcon='true'],
         QPushButton[controlSize='compact'][hasIcon='true'] {{ padding-left: 36px; padding-right: 12px; }}
         QPushButton[controlSize='primary'][hasIcon='true'] {{ padding-left: 40px; padding-right: 16px; }}
         TransparentDropDownPushButton[controlSize='tool'][hasIcon='true'] {{ padding-left: 36px; padding-right: 32px; }}
         LineEdit, SearchLineEdit {{ background: {c["field"]}; color: {c["text"]};
-            border: 1px solid {c["border"]}; border-radius: {GUI_RADIUS}px; padding: 0 12px; min-height: 38px; }}
+            border: 1px solid {c["border"]}; border-radius: 20px; padding: 0 12px; min-height: 32px; }}
         LineEdit:hover, SearchLineEdit:hover {{ border-color: {c["borderHover"]}; }}
         LineEdit:focus, SearchLineEdit:focus {{ border: 1px solid {c["focus"]}; background: {c["field"]}; }}
         TableView, TableWidget {{ background: {c["glass"]}; alternate-background-color: {c["subtle"]};
-            color: {c["text"]}; border: 1px solid {c["border"]}; border-radius: {GUI_RADIUS}px; gridline-color: {c["border"]}; }}
+            color: {c["text"]}; border: 1px solid {c["border"]}; border-radius: 16px; gridline-color: {c["border"]}; }}
         QHeaderView {{ background: transparent; }}
         QHeaderView::section {{ background: {c["subtle"]}; color: {c["muted"]};
             border: none; border-bottom: 1px solid {c["border"]}; padding: 12px 8px; font-size: 12px; font-weight: 500; }}
         QTableView::item {{ padding: 8px 12px; border-bottom: 1px solid {c["border"]}; }}
         QTableView::item:selected {{ color: {c["text"]}; background: {c["tint"]}; }}
         QTableView::item:hover {{ background: {c["hover"]}; }}
-        TransparentDropDownPushButton {{ background: transparent; border: 1px solid transparent; border-radius: {GUI_RADIUS}px; padding: 0 12px; }}
+        TransparentDropDownPushButton {{ background: transparent; border: 1px solid transparent; border-radius: 16px; padding: 0 12px; }}
         TransparentDropDownPushButton:hover {{ background: {c["subtle"]}; }}
         TransparentDropDownPushButton:pressed {{ background: {c["tint"]}; }}
-        QAbstractSpinBox {{ background: {c["glass"]}; border: 1px solid {c["border"]}; border-radius: {GUI_RADIUS}px; padding: 4px 8px; min-height: 30px; }}
-        QTextEdit, TextEdit, PlainTextEdit {{ background: {c["glass"]}; border: 1px solid {c["border"]}; border-radius: {GUI_RADIUS}px; }}
+        QAbstractSpinBox {{ background: {c["glass"]}; border: 1px solid {c["border"]}; border-radius: 20px; padding: 4px 8px; min-height: 30px; }}
+        QTextEdit, TextEdit, PlainTextEdit {{ background: {c["glass"]}; border: 1px solid {c["border"]}; border-radius: 12px; }}
+        QScrollBar:vertical {{ background: transparent; width: 8px; margin: 2px; }}
+        QScrollBar::handle:vertical {{ background: {c["controlBorder"]}; border-radius: 3px; min-height: 28px; }}
+        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
+        QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{ background: transparent; }}
+        QSlider::groove:horizontal {{ background: {c["subtle"]}; height: 4px; border-radius: 2px; }}
+        QSlider::sub-page:horizontal {{ background: {c["accent"]}; border-radius: 2px; }}
+        QSlider::handle:horizontal {{ background: white; border: 1px solid {c["border"]};
+            width: 18px; height: 18px; margin: -7px 0; border-radius: 9px; }}
+        QProgressBar {{ background: {c["subtle"]}; border: none; border-radius: 3px; }}
+        QProgressBar::chunk {{ background: {c["accent"]}; border-radius: 3px; }}
+
     """
 
 
@@ -606,6 +609,8 @@ def polish_controls(root):
     """Apply typography and material consistently to native and Fluent widgets."""
     if not hasattr(root, "_glass_filter"):
         root._glass_filter = GlassSurfaceFilter(root)
+    if not hasattr(root, "_glass_input_filter"):
+        root._glass_input_filter = GlassInputFilter(root)
     light, dark = control_styles(LIGHT), control_styles(DARK)
     panel_names = {
         "transcription_command_container",
@@ -614,6 +619,7 @@ def polish_controls(root):
         "operation_bar_container",
     }
     for widget in root.findChildren(QWidget):
+        widget._atrium_ink_key = None
         role = widget.property("role")
         size = 20 if role in ("brand", "pageTitle") else 12 if role in ("muted", "caption") else 14
         bold = role in ("brand", "pageTitle", "section", "field", "cardTitle", "statusValue")
@@ -642,12 +648,19 @@ def polish_controls(root):
                 QToolButton,
                 QPushButton,
                 QAbstractSpinBox,
+                QLineEdit,
+                QAbstractItemView,
                 QTextEdit,
             ),
         ):
             setCustomStyleSheet(widget, light, dark)
             if type(widget).__module__ == "PyQt5.QtWidgets":
                 addStyleSheet(widget, CustomStyleSheet(widget))
+        if isinstance(widget, QLineEdit) and not isinstance(
+            widget.parentWidget(), QAbstractSpinBox
+        ):
+            widget.installEventFilter(root._glass_input_filter)
+            widget.setProperty("atriumInput", True)
         if isinstance(widget, SettingCardGroup):
             widget.titleLabel.setProperty("role", "section")
             widget.titleLabel.setFont(studio_font(14, QFont.DemiBold))
@@ -682,12 +695,12 @@ def polish_controls(root):
             or widget.property("panel")
             or widget.objectName() in panel_names
         ):
-            widget.setProperty("glassRadius", GUI_RADIUS)
+            widget.setProperty("glassRadius", 24)
             widget.installEventFilter(root._glass_filter)
         if isinstance(widget, CardWidget):
-            widget.setBorderRadius(GUI_RADIUS)
+            widget.setBorderRadius(24)
         if isinstance(widget, (TableView, TableWidget)):
-            widget.setBorderRadius(GUI_RADIUS)
+            widget.setBorderRadius(24)
     for widget in root.findChildren(QLabel):
         role = widget.property("role")
         size = 20 if role in ("brand", "pageTitle") else 12 if role in ("caption", "muted") else 14
@@ -758,17 +771,112 @@ def polish_controls(root):
         setCustomStyleSheet(button, light + button_css, dark + button_css)
         if type(button).__module__ == "PyQt5.QtWidgets":
             addStyleSheet(button, CustomStyleSheet(button))
+    app = QApplication.instance()
+    if not hasattr(app, "_atrium_ink_filter"):
+        app._atrium_ink_filter = AdaptiveInkFilter(app)
+        app.installEventFilter(app._atrium_ink_filter)
+    app._atrium_ink_filter.register(root)
     for group in root.findChildren(SettingCardGroup):
         group.adjustSize()
 
 
 def polish_dialog(dialog):
     dialog.widget.setProperty("panel", True)
+    dialog.widget.setStyleSheet(
+        "QFrame#centerWidget { background: transparent; border: none; border-radius: 24px; }"
+    )
+    dialog.widget.setAttribute(Qt.WA_TranslucentBackground)
+    dialog.buttonGroup.setProperty("panel", True)
+    dialog.buttonGroup.setAttribute(Qt.WA_TranslucentBackground)
+    dialog.setShadowEffect(24, (0, 4), QColor(0, 0, 0, 30))
     if hasattr(dialog, "titleLabel"):
         dialog.titleLabel.setProperty("role", "field")
     polish_controls(dialog)
-    dialog.buttonGroup.setStyleSheet("background: transparent; border: none;")
+    dialog.buttonGroup.setStyleSheet(
+        "QFrame#buttonGroup { background: transparent; border: none; }"
+    )
     dialog.setStyleSheet(dialog.styleSheet() + shell_styles())
+
+
+class AdaptiveInkFilter(QObject):
+    """Debounced regional ink updates, without retaining deleted Qt wrappers."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.widgets = weakref.WeakSet()
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.setInterval(45)
+        self.timer.timeout.connect(self.refresh)
+
+    def register(self, root):
+        for widget in [root, *root.findChildren(QWidget)]:
+            if isinstance(
+                widget,
+                (QLabel, QPushButton, QToolButton, QLineEdit, QAbstractSpinBox, QAbstractItemView),
+            ):
+                self.widgets.add(widget)
+        self.timer.start()
+
+    def eventFilter(self, obj, event):
+        if event.type() in (
+            QEvent.Show,
+            QEvent.Move,
+            QEvent.Resize,
+            QEvent.Wheel,
+            QEvent.PaletteChange,
+            QEvent.MouseButtonRelease,
+        ):
+            if not self.timer.isActive():
+                self.timer.start()
+        return False
+
+    def refresh(self):
+        for widget in list(self.widgets):
+            if sip.isdeleted(widget) or not widget.isVisible():
+                continue
+            c = colors(widget)
+            primary = isinstance(widget, PrimaryPushButton)
+            selected = isinstance(widget, QToolButton) and widget.isChecked()
+            foreground = "#ffffff" if primary and widget.isEnabled() else c["text"]
+            key = (foreground, c["muted"], selected, widget.isEnabled())
+            if getattr(widget, "_atrium_ink_key", None) == key:
+                continue
+            widget._atrium_ink_key = key
+            source_icon = getattr(widget, "_studio_source_icon", None)
+            if source_icon is not None:
+                widget.setIcon(studio_icon(source_icon, 24, widget=widget))
+            qp = widget.palette()
+            for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
+                qp.setColor(role, QColor(foreground))
+            qp.setColor(QPalette.PlaceholderText, material_color(c["muted"]))
+            widget.setPalette(qp)
+            base = widget.styleSheet().split("/* atrium ink */")[0]
+            if isinstance(widget, QLabel):
+                ink = c["muted"] if widget.property("role") in ("caption", "muted") else foreground
+                css = f"QLabel {{ color: {ink}; }}"
+            else:
+                selector = type(widget).__name__
+                css = f"{selector} {{ color: {foreground}; }}"
+                if isinstance(widget, (QPushButton, QToolButton)):
+                    css += f"""{selector}, {selector}:hover, {selector}:pressed,
+                        {selector}:checked, {selector}:disabled {{ background: transparent;
+                        border: 1px solid transparent; color: {foreground}; }}"""
+                elif isinstance(widget, QLineEdit) and widget.property("atriumInput"):
+                    radius = max(1, (widget.height() - 2) // 2)
+                    css += f"""QLineEdit, QLineEdit:hover, QLineEdit:focus,
+                        {selector}, {selector}:hover, {selector}:focus {{ background: transparent;
+                        border: 1px solid transparent; border-radius: {radius}px;
+                        color: {foreground}; selection-background-color: {ACCENT};
+                        selection-color: white; padding-left: 12px; }}"""
+                elif isinstance(widget, QAbstractSpinBox):
+                    css += f"""QAbstractSpinBox {{ color: {foreground}; background: {c["field"]};
+                        border: 1px solid {c["border"]}; border-radius: 18px; }}"""
+            widget.setStyleSheet(base + "/* atrium ink */" + css)
+            icon = getattr(widget, "_studio_icon", None)
+            if icon is not None:
+                widget.setIcon(studio_icon(icon, widget.iconSize().width(), selected, widget))
+            widget.update()
 
 
 class StudioPopupFilter(QObject):
@@ -779,11 +887,30 @@ class StudioPopupFilter(QObject):
             if isinstance(obj, (MessageBoxBase, ColorDialog)):
                 polish_dialog(obj)
             elif isinstance(obj, RoundMenu):
-                obj.view.setStyleSheet(
-                    f"QListWidget {{ font-family: {FONT_CSS}; font-size: 14px; }}"
-                )
-                obj.view.setFont(studio_font())
-                obj.view.setPalette(obj.palette())
+                c = colors(obj)
+                obj.setStyleSheet("RoundMenu { background: transparent; border: none; }")
+                obj.view.viewport().setAutoFillBackground(False)
+                obj.view.setAttribute(Qt.WA_TranslucentBackground)
+                obj.view.setStyleSheet(f"""
+                    QListWidget {{ font-family: {FONT_CSS}; font-size: 13px;
+                        color: {c["text"]}; background: transparent; border: none;
+                        padding: 6px; outline: none; }}
+                    QListWidget::item {{ height: 32px; border-radius: 16px; padding: 0 12px; }}
+                    QListWidget::item:selected {{ background: {c["hover"]}; color: {c["text"]}; }}
+                """)
+                obj.view.setFont(studio_font(13))
+                obj.installEventFilter(self)
+            elif isinstance(obj, InfoBar):
+                obj.setStyleSheet("InfoBar { background: transparent; border: none; }")
+                obj.installEventFilter(self)
+                app = QApplication.instance()
+                if hasattr(app, "_atrium_ink_filter"):
+                    app._atrium_ink_filter.register(obj)
+        if event.type() == QEvent.Paint and isinstance(obj, (InfoBar, RoundMenu)):
+            painter = QPainter(obj)
+            paint_glass(obj, painter, 20 if isinstance(obj, RoundMenu) else 24)
+            painter.end()
+            return True
         return super().eventFilter(obj, event)
 
 
@@ -829,13 +956,13 @@ class WorkflowTabButton(QToolButton):
 
         if text:
             if not self.isEnabled():
-                color = QColor(colors()["muted"])
+                color = QColor(colors(self)["muted"])
             elif self.isChecked():
-                color = QColor(colors()["accentText"])
+                color = QColor(colors(self)["accentText"])
             elif self.underMouse():
-                color = QColor(colors()["text"])
+                color = QColor(colors(self)["text"])
             else:
-                color = QColor(colors()["muted"])
+                color = QColor(colors(self)["muted"])
             painter.setPen(color)
             painter.setFont(font)
             text_rect = QRectF(
@@ -851,7 +978,8 @@ class WorkflowTabs(GlassPanel):
     """Icon tabs with one animated selection surface shared across the row."""
 
     def __init__(self, parent=None, shortcuts=True):
-        super().__init__(parent)
+        super().__init__(parent, radius=27)
+        self.radius = 27
         self.setObjectName("workflowTabs")
         self.shortcuts = shortcuts
         self.items = {}
@@ -884,21 +1012,13 @@ class WorkflowTabs(GlassPanel):
         }
         if routeKey in icons:
             button._studio_icon = icons[routeKey]
-            button.setIcon(
-                studio_icon(button._studio_icon, size=WORKFLOW_TAB_ICON_SIZE)
-            )
+            button.setIcon(studio_icon(button._studio_icon, size=WORKFLOW_TAB_ICON_SIZE))
             button.toggled.connect(
                 lambda checked, item=button: item.setIcon(
-                    studio_icon(
-                        item._studio_icon,
-                        size=WORKFLOW_TAB_ICON_SIZE,
-                        selected=checked,
-                    )
+                    studio_icon(item._studio_icon, size=WORKFLOW_TAB_ICON_SIZE, selected=checked)
                 )
             )
-            button.setIconSize(
-                QSize(WORKFLOW_TAB_ICON_SIZE, WORKFLOW_TAB_ICON_SIZE)
-            )
+            button.setIconSize(QSize(WORKFLOW_TAB_ICON_SIZE, WORKFLOW_TAB_ICON_SIZE))
             button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         button.setAccessibleName(text)
         button.setToolTip(f"{text}  Ctrl+{len(self.items) + 1}" if self.shortcuts else text)
@@ -963,18 +1083,12 @@ class WorkflowTabs(GlassPanel):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         rect = self._indicator_rect.adjusted(0.5, 0.5, -0.5, -0.5)
-        gradient = QLinearGradient(rect.topLeft(), rect.bottomRight())
-        start = QColor(colors()["accent"])
-        start.setAlpha(68 if isDarkTheme() else 45)
-        end = QColor("#a6a1ef")
-        end.setAlpha(42 if isDarkTheme() else 32)
-        gradient.setColorAt(0, start)
-        gradient.setColorAt(1, end)
-        painter.setBrush(gradient)
-        edge = QColor(colors()["accent"])
-        edge.setAlpha(62 if isDarkTheme() else 38)
-        painter.setPen(QPen(edge, 1))
-        painter.drawRoundedRect(rect, GUI_RADIUS, GUI_RADIUS)
+        painter.fillPath(
+            continuous_rect(rect, rect.height() / 2), material_color(colors(self)["selected"])
+        )
+        painter.setPen(QPen(QColor(255, 255, 255, 170), 1))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawPath(continuous_rect(rect, rect.height() / 2))
 
 
 class EmptyTableState(QLabel):
