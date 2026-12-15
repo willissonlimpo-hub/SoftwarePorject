@@ -1,8 +1,6 @@
 """Shared native glass surfaces, controls, and typography for Zhimu."""
 
-import os
 from functools import lru_cache
-from pathlib import Path
 
 from PIL import Image, ImageFilter
 from PyQt5.QtCore import (
@@ -19,7 +17,6 @@ from PyQt5.QtCore import (
 from PyQt5.QtGui import (
     QColor,
     QFont,
-    QFontDatabase,
     QFontMetrics,
     QIcon,
     QImage,
@@ -67,7 +64,11 @@ from qfluentwidgets import (
 from qfluentwidgets.common.icon import FluentIconBase, Icon, drawIcon
 from qfluentwidgets.common.style_sheet import CustomStyleSheet, addStyleSheet
 
-from videocaptioner.config import RESOURCE_PATH
+from videocaptioner.ui.common.typography import (
+    ensure_gui_fonts_loaded,
+    gui_font,
+    gui_font_css,
+)
 
 # Radix Colors sRGB scales. Steps 1–2 backgrounds, 3–5 states,
 # 6–8 borders, 9–10 solid actions, 11–12 text.
@@ -157,8 +158,6 @@ def _palette(neutral, accent, dark=False):
 
 LIGHT = _palette(SLATE, INDIGO)
 DARK = _palette(SLATE_DARK, INDIGO_DARK, True)
-FONT_FAMILIES = ["Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC"]
-FONT_CSS = "'Noto Sans SC'"
 GUI_RADIUS = 12
 WORKFLOW_TAB_ICON_SIZE = 28
 WORKFLOW_TAB_TEXT_SIZE = 18
@@ -166,36 +165,20 @@ WORKFLOW_TAB_CONTENT_GAP = 6
 
 
 def initialize_fonts():
-    """Use Windows UI typography for Latin and Simplified Chinese text."""
-    global FONT_FAMILIES, FONT_CSS
+    """Load bundled HarmonyOS Sans SC and apply it to the GUI."""
     app = QApplication.instance()
+    if app is None:
+        return
+    ensure_gui_fonts_loaded()
     if not app.property("studioFontsLoaded"):
-        font_dir = RESOURCE_PATH / "fonts"
-        QFontDatabase.addApplicationFont(str(font_dir / "NotoSansSC-Regular.ttf"))
-        if os.name == "nt":
-            system_fonts = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
-            for filename in ("segoeui.ttf", "segoeuib.ttf", "msyh.ttc", "msyhbd.ttc"):
-                QFontDatabase.addApplicationFont(str(system_fonts / filename))
         app.setProperty("studioFontsLoaded", True)
         app._studio_popup_filter = StudioPopupFilter(app)
         app.installEventFilter(app._studio_popup_filter)
-    installed = set(QFontDatabase().families())
-    FONT_FAMILIES = [
-        name for name in ("Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC")
-        if name in installed
-    ]
-    FONT_CSS = ", ".join(f"'{name}'" for name in FONT_FAMILIES)
     app.setFont(studio_font())
 
 
 def studio_font(size=14, weight=QFont.Normal):
-    font = QFont()
-    font.setFamilies(FONT_FAMILIES)
-    font.setPixelSize(size)
-    font.setWeight(weight)
-    font.setHintingPreference(QFont.PreferDefaultHinting)
-    font.setStyleStrategy(QFont.PreferAntialias)
-    return font
+    return gui_font(size, weight)
 
 
 def colors():
@@ -520,14 +503,15 @@ class GlassButtonFilter(QObject):
 
 def shell_styles():
     c = colors()
+    font_css = gui_font_css()
     return f"""
         QMainWindow {{ background: {c["bg"]}; }}
-        QWidget {{ color: {c["text"]}; font-family: {FONT_CSS}; font-size: 14px; }}
+        QWidget {{ color: {c["text"]}; font-family: {font_css}; font-size: 14px; }}
         QWidget#studioRoot, QWidget#studioHeader, QWidget#workspace, QWidget#studioTitleBar,
         QWidget#HomeInterface, QWidget#TaskCreationInterface, QWidget#TranscriptionInterface,
         QWidget#SubtitleInterface, QWidget#VideoSynthesisInterface {{ background: transparent; }}
         QLabel {{ background: transparent; border: none; }}
-        QLabel[role='brand'], QLabel[role='pageTitle'] {{ font-size: 20px; font-weight: 600; }}
+        QLabel[role='brand'], QLabel[role='pageTitle'] {{ font-size: 20px; font-weight: 700; }}
         QLabel[role='muted'], QLabel[role='caption'] {{ color: {c["muted"]}; font-size: 12px; }}
         QLabel[role='section'], QLabel[role='field'], QLabel[role='cardTitle'],
         QLabel[role='statusValue'] {{ font-size: 14px; font-weight: 500; }}
@@ -547,9 +531,9 @@ def shell_styles():
         QWidget#workflowTabs QToolButton:focus {{ border-color: {c["accent"]}; }}
         QScrollArea {{ background: transparent; border: none; }}
         QScrollArea > QWidget > QWidget {{ background: transparent; }}
-        QToolTip {{ font-family: {FONT_CSS}; font-size: 12px; color: {c["text"]}; background: {c["bg"]};
+        QToolTip {{ font-family: {font_css}; font-size: 12px; color: {c["text"]}; background: {c["bg"]};
             border: 1px solid {c["border"]}; border-radius: {GUI_RADIUS}px; padding: 8px; }}
-        QMenu {{ font-family: {FONT_CSS}; font-size: 14px; }}
+        QMenu {{ font-family: {font_css}; font-size: 14px; }}
     """
 
 
@@ -557,11 +541,12 @@ def control_styles(c):
     primary = c["accent"]
     primary_end = c["accentHover"]
     primary_text = "#ffffff"
+    font_css = gui_font_css()
     return f"""
         QPushButton, QAbstractSpinBox, PushButton, PrimaryPushButton, DropDownPushButton, ComboBox, ToolButton,
         TransparentDropDownPushButton, PillPushButton, LineEdit, SearchLineEdit,
         TableView, TableWidget, TextEdit, PlainTextEdit, SpinBox, DoubleSpinBox {{
-            font-family: {FONT_CSS}; font-size: 14px; color: {c["text"]}; }}
+            font-family: {font_css}; font-size: 14px; color: {c["text"]}; }}
         QPushButton, PushButton, PrimaryPushButton, DropDownPushButton, ComboBox {{ border-radius: {GUI_RADIUS}px; min-height: 28px; }}
         QPushButton, PushButton, DropDownPushButton, ComboBox {{ background: {c["field"]}; border: 1px solid {c["controlBorder"]};
             color: {c["text"]}; padding: 5px 16px; }}
@@ -604,6 +589,8 @@ def control_styles(c):
 
 def polish_controls(root):
     """Apply typography and material consistently to native and Fluent widgets."""
+    ensure_gui_fonts_loaded()
+    font_css = gui_font_css()
     if not hasattr(root, "_glass_filter"):
         root._glass_filter = GlassSurfaceFilter(root)
     light, dark = control_styles(LIGHT), control_styles(DARK)
@@ -663,7 +650,7 @@ def polish_controls(root):
             content = widget.contentLabel.text()
             widget.titleLabel.setToolTip(content)
             widget.titleLabel.setStyleSheet(
-                f"font-family: {FONT_CSS}; font-size: 14px; font-weight: 400;"
+                f"font-family: {font_css}; font-size: 14px; font-weight: 400;"
             )
             if not widget.property("keepContent"):
                 widget.contentLabel.setMaximumHeight(0)
@@ -692,7 +679,7 @@ def polish_controls(root):
         role = widget.property("role")
         size = 20 if role in ("brand", "pageTitle") else 12 if role in ("caption", "muted") else 14
         weight = (
-            600
+            700
             if role in ("brand", "pageTitle")
             else 500
             if role in ("section", "field", "cardTitle", "statusValue")
@@ -701,13 +688,13 @@ def polish_controls(root):
         if widget.objectName() == "dropIcon":
             continue
         widget.setStyleSheet(
-            f"font-family: {FONT_CSS}; font-size: {size}px; font-weight: {weight}; background: transparent; border: none;"
+            f"font-family: {font_css}; font-size: {size}px; font-weight: {weight}; background: transparent; border: none;"
         )
         widget.setFont(
             studio_font(
                 size,
                 QFont.DemiBold
-                if weight == 600
+                if weight == 700
                 else QFont.Medium
                 if weight == 500
                 else QFont.Normal,
@@ -780,7 +767,7 @@ class StudioPopupFilter(QObject):
                 polish_dialog(obj)
             elif isinstance(obj, RoundMenu):
                 obj.view.setStyleSheet(
-                    f"QListWidget {{ font-family: {FONT_CSS}; font-size: 14px; }}"
+                    f"QListWidget {{ font-family: {gui_font_css()}; font-size: 14px; }}"
                 )
                 obj.view.setFont(studio_font())
                 obj.view.setPalette(obj.palette())

@@ -22,6 +22,7 @@ def main():
         sys.stdout = _stdout
 
     from videocaptioner.ui.common.config import cfg
+    from videocaptioner.ui.common.studio_theme import initialize_fonts
     from videocaptioner.ui.view.main_window import MainWindow
 
     # Qt platform plugin path
@@ -60,6 +61,7 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationDisplayName(APP_DISPLAY_NAME)
     app.setAttribute(Qt.AA_DontCreateNativeWidgetSiblings, True)  # type: ignore
+    initialize_fonts()
 
     # i18n
     locale = cfg.get(cfg.language).value

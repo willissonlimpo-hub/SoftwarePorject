@@ -84,6 +84,7 @@ packages = ["videocaptioner"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "resource/assets" = "videocaptioner/resources/assets"
+"resource/gui_fonts" = "videocaptioner/resources/gui_fonts"
 "resource/subtitle_style" = "videocaptioner/resources/subtitle_style"
 "resource/translations" = "videocaptioner/resources/translations"
 
