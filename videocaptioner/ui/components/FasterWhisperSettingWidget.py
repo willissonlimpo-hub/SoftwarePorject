@@ -231,7 +231,7 @@ class FasterWhisperDownloadDialog(MessageBoxBase):
             # 显示已安装版本
             versions_text = " + ".join(installed_versions)
             program_status = BodyLabel(self.tr(f"已安装版本: {versions_text}"), self)
-            program_status.setStyleSheet("color: green")
+            program_status.setProperty("role", "caption")
             layout.addWidget(program_status)
 
             # 添加说明标签

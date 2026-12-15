@@ -2,7 +2,7 @@
 import json
 
 from PyQt5.QtCore import QFileSystemWatcher, Qt, QTimer, pyqtSlot
-from PyQt5.QtGui import QColor
+from PyQt5.QtGui import QColor, QFontMetrics
 from PyQt5.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -41,6 +41,7 @@ from videocaptioner.ui.common.studio_theme import (
     colors,
     label,
     polish_dialog,
+    studio_font,
 )
 
 PAGE_SIZE = 50
@@ -197,10 +198,13 @@ class LLMLogsInterface(QWidget):
         toolbar.addWidget(self.clear_btn)
         self.main_layout.addLayout(toolbar)
         self.table = TableWidget()
+        self.table.setWordWrap(False)
+        self.table.setTextElideMode(Qt.ElideRight)
         self.table.setColumnCount(9)
         self.table.setHorizontalHeaderLabels(["开始时间", "功能", "文件", "模型", "状态", "耗时", "输入 Token", "输出 Token", "总 Token"])
         header = self.table.horizontalHeader()
-        for column, width in enumerate([122, 84, 0, 108, 64, 82, 86, 86, 90]):
+        function_width = max(112, max(QFontMetrics(studio_font()).horizontalAdvance(name) for name in STAGES.values()) + 36)
+        for column, width in enumerate([122, function_width, 0, 108, 80, 82, 86, 86, 90]):
             header.setSectionResizeMode(column, QHeaderView.Stretch if column == 2 else QHeaderView.Fixed)
             if width:
                 self.table.setColumnWidth(column, width)
@@ -304,6 +308,7 @@ class LLMLogsInterface(QWidget):
         self.page_label.setText(f"{self.current_page + 1} / {pages}")
         self.prev_btn.setEnabled(self.current_page > 0)
         self.next_btn.setEnabled(self.current_page < pages - 1)
+        self.status_label.setWordWrap(False)
         self.status_label.setText(f"共 {count} 条 · 双击查看详情")
         durations = [item["duration_ms"] for item in self.filtered_logs if item.get("duration_ms") is not None]
         known = [metrics(item).get("total") for item in self.filtered_logs if item.get("token_applicable") is not False]

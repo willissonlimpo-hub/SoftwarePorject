@@ -1,14 +1,14 @@
 """Consistent labelled choices and switches for workflow pages."""
+
 from PyQt5.QtCore import QRectF, QSize, Qt
-from PyQt5.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
+from PyQt5.QtGui import QColor, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import QVBoxLayout, QWidget
 from qfluentwidgets import CheckBox, ComboBox
 
 from videocaptioner.ui.common.config import cfg
 from videocaptioner.ui.common.studio_theme import (
-    GUI_RADIUS,
-    animate_control_hover,
     colors,
+    control_interaction_event,
     label,
     paint_control_surface,
     studio_font,
@@ -21,7 +21,7 @@ def option_field(title, control, parent=None):
     layout = QVBoxLayout(field)
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(6)
-    caption = label(title, 'caption', field)
+    caption = label(title, "caption", field)
     caption.setBuddy(control)
     layout.addWidget(caption)
     layout.addWidget(control)
@@ -76,29 +76,21 @@ class ConfigCheckBox(CheckBox):
     def hitButton(self, pos):
         return self.rect().contains(pos)
 
-    def enterEvent(self, event):
-        super().enterEvent(event)
-        animate_control_hover(self, True)
-
-    def leaveEvent(self, event):
-        super().leaveEvent(event)
-        animate_control_hover(self, False)
+    def event(self, event):
+        control_interaction_event(self, event)
+        return super().event(event)
 
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         paint_control_surface(self, painter, selected=self.isChecked(), pressed=self.isDown())
         if not self.isEnabled():
-            painter.setOpacity(.45)
-        box = QRectF(14, (self.height() - 18) / 2, 18, 18)
-        box_radius = min(GUI_RADIUS, box.width() / 2, box.height() / 2)
+            painter.setOpacity(0.45)
+        box = QRectF(13, (self.height() - 20) / 2, 20, 20)
         if self.isChecked():
-            gradient = QLinearGradient(box.topLeft(), box.bottomRight())
-            gradient.setColorAt(0, QColor("#526fe5"))
-            gradient.setColorAt(1, QColor("#7660d0"))
             painter.setPen(Qt.NoPen)
-            painter.setBrush(gradient)
-            painter.drawRoundedRect(box, box_radius, box_radius)
+            painter.setBrush(QColor(colors(self)["accent"]))
+            painter.drawEllipse(box)
             check = QPainterPath()
             check.moveTo(box.left() + 4, box.top() + 9)
             check.lineTo(box.left() + 7.5, box.top() + 12.5)
@@ -106,10 +98,12 @@ class ConfigCheckBox(CheckBox):
             painter.setPen(QPen(Qt.white, 1.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
             painter.drawPath(check)
         else:
-            painter.setPen(QPen(QColor(colors()["muted"]), 1))
+            painter.setPen(QPen(QColor(colors(self)["muted"]), 1))
             painter.setBrush(Qt.NoBrush)
-            painter.drawRoundedRect(box, box_radius, box_radius)
+            painter.drawEllipse(box)
         painter.setFont(self.font())
-        painter.setPen(QColor(colors()["text"]))
-        painter.drawText(self.rect().adjusted(42, 0, -12, 0), Qt.AlignVCenter | Qt.AlignLeft, self.text())
+        painter.setPen(QColor(colors(self)["text"]))
+        painter.drawText(
+            self.rect().adjusted(42, 0, -12, 0), Qt.AlignVCenter | Qt.AlignLeft, self.text()
+        )
         painter.end()

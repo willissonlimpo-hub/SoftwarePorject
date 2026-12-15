@@ -4,7 +4,7 @@ import shutil
 
 import psutil
 from PyQt5.QtCore import QSize, Qt
-from PyQt5.QtGui import QIcon, QKeySequence, QPixmap
+from PyQt5.QtGui import QColor, QIcon, QKeySequence, QPixmap
 from PyQt5.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -91,7 +91,11 @@ class MainWindow(FramelessMainWindow):
         self.sidebar_layout.setSpacing(8)
 
         mark = label("")
-        mark.setPixmap(QPixmap(str(ASSETS_PATH / "logo.png")).scaled(42, 42, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        mark.setPixmap(
+            QPixmap(str(ASSETS_PATH / "logo.png")).scaled(
+                42, 42, Qt.KeepAspectRatio, Qt.SmoothTransformation
+            )
+        )
         mark.setAlignment(Qt.AlignCenter)
         mark.setFixedSize(48, 48)
         mark.setToolTip("智幕")
@@ -201,7 +205,8 @@ class MainWindow(FramelessMainWindow):
 
     def _refresh_icons(self):
         for page, button, icon, title, description in self.nav_items:
-            button.setIcon(studio_icon(icon, size=28, selected=button.isChecked()))
+            button._studio_icon = icon
+            button.setIcon(studio_icon(icon, size=28, selected=button.isChecked(), widget=button))
 
     def apply_theme(self, *args):
         polish_controls(self)
@@ -212,7 +217,9 @@ class MainWindow(FramelessMainWindow):
         self.titleBar.titleLabel.setStyleSheet("background: transparent; padding: 0 4px;")
         for button in (self.titleBar.minBtn, self.titleBar.maxBtn, self.titleBar.closeBtn):
             button.setNormalColor(colors()["text"])
-        for button in (self.titleBar.minBtn, self.titleBar.maxBtn):
+        for button in (self.titleBar.minBtn, self.titleBar.maxBtn, self.titleBar.closeBtn):
+            button.setHoverBackgroundColor(QColor(255, 255, 255, 45))
+            button.setPressedBackgroundColor(QColor(255, 255, 255, 70))
             button.setHoverColor(colors()["text"])
             button.setPressedColor(colors()["text"])
         self.titleBar.raise_()

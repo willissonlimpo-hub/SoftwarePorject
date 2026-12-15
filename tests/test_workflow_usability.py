@@ -257,7 +257,7 @@ def test_font_fallback_uses_builtin_file_path(monkeypatch):
 
 def test_workflow_selection_animates_mouse_but_keeps_keyboard_immediate(qapp):
     from PyQt5.QtCore import QAbstractAnimation, QRectF, Qt
-    from PyQt5.QtTest import QTest
+    from PyQt5.QtTest import QSignalSpy, QTest
 
     from videocaptioner.ui.common.studio_theme import WorkflowTabs
 
@@ -271,11 +271,12 @@ def test_workflow_selection_animates_mouse_but_keeps_keyboard_immediate(qapp):
     qapp.processEvents()
     try:
         target = tabs.items['TranscriptionInterface']
+        finished = QSignalSpy(tabs._indicator_animation.finished)
         QTest.mouseClick(target, Qt.LeftButton)
         assert selected == ['TranscriptionInterface']
         assert target.isChecked()
         assert tabs._indicator_animation.state() == QAbstractAnimation.Running
-        QTest.qWait(230)
+        assert finished.wait(1000)
         assert tabs._indicator_rect == QRectF(target.geometry())
 
         target = tabs.items['SubtitleInterface']
