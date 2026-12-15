@@ -15,6 +15,7 @@ from videocaptioner.core.entities import (
     SynthesisConfig,
     SynthesisTask,
 )
+from videocaptioner.ui.common.config import cfg
 from videocaptioner.ui.components.OverwriteConfirmDialog import (
     OverwriteConfirmDialog,
 )
@@ -30,6 +31,12 @@ def qapp():
     if app is None:
         app = QApplication(sys.argv)
     yield app
+
+
+@pytest.fixture(autouse=True)
+def isolated_output_directory(tmp_path, monkeypatch):
+    monkeypatch.setattr(cfg.output_dir, "value", str(tmp_path / "results"))
+    monkeypatch.setattr(cfg.need_video, "value", True)
 
 
 class FakeButton:
@@ -93,6 +100,7 @@ def fake_thread_cls(monkeypatch):
 def _make_task(tmp_path: Path, *, existing: bool = True, need_video: bool = True):
     output_path = tmp_path / "output.mp4"
     if existing:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_bytes(b"existing-video")
     task = SynthesisTask(
         video_path=str(tmp_path / "input.mp4"),
@@ -118,6 +126,9 @@ def _make_video_interface(task: SynthesisTask):
         on_video_synthesis_error=lambda *args: None,
         tr=lambda text: text,
     )
+    interface._running = False
+    interface.locations = SimpleNamespace(set_inputs=lambda *args: None, set_outputs=lambda *args: None, open_output=lambda: None)
+    interface._set_running = lambda running: interface.synthesize_button.setEnabled(not running)
     interface._confirm_overwrite = lambda current: VideoSynthesisInterface._confirm_overwrite(
         interface, current
     )
@@ -146,7 +157,7 @@ class TestVideoSynthesisOverwriteFlow:
         assert fake_thread_cls.instances == []
         assert interface.synthesize_button.enabled
         assert interface.progress_bar.show_count == 0
-        assert "取消合成" in interface.status_label.text
+        assert "取消导出" in interface.status_label.text
         assert output_path.read_bytes() == b"existing-video"
 
     def test_confirm_existing_output_passes_authorization(
@@ -209,8 +220,8 @@ class TestVideoSynthesisOverwriteFlow:
             interface, need_create_task=False
         )
 
-        assert len(fake_thread_cls.instances) == 1
-        assert fake_thread_cls.instances[0].overwrite_existing is False
+        assert fake_thread_cls.instances == []
+        assert interface.synthesize_button.enabled
 
     def test_manual_creation_uses_same_confirmation(
         self, tmp_path, fake_thread_cls, monkeypatch
@@ -237,6 +248,7 @@ class TestVideoSynthesisOverwriteFlow:
 class TestOverwriteConfirmDialog:
     def test_deduplicates_paths_and_uses_explicit_buttons(self, qapp, tmp_path):
         output_path = tmp_path / "output.mp4"
+        output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_bytes(b"existing-video")
 
         parent = QWidget()
@@ -275,6 +287,9 @@ class FakeTableItem:
     def toolTip(self) -> str:
         return self._tooltip
 
+    def setText(self, text):
+        self._text = text
+
 
 class FakeTable:
     def __init__(self, rows):
@@ -294,6 +309,8 @@ def _make_batch_interface(task_type: BatchTaskType, table=None):
         task_table=table,
         tr=lambda text: text,
     )
+    interface.update_controls = lambda: None
+    interface._enqueue_task = lambda *args: BatchProcessInterface._enqueue_task(interface, *args)
     interface._collect_output_conflicts = (
         lambda paths, current_type: BatchProcessInterface._collect_output_conflicts(
             paths, current_type
@@ -306,6 +323,7 @@ class TestBatchOverwriteFlow:
     def test_start_task_cancel_does_not_enqueue(self, tmp_path, monkeypatch):
         source_path = tmp_path / "source.mp4"
         output_path = Path(TaskFactory.get_synthesis_output_path(str(source_path)))
+        output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_bytes(b"existing-video")
         interface = _make_batch_interface(BatchTaskType.FULL_PROCESS)
         prompts = []
@@ -325,6 +343,7 @@ class TestBatchOverwriteFlow:
     def test_start_all_confirm_marks_overwrite(self, tmp_path, monkeypatch):
         source_path = tmp_path / "source.mp4"
         output_path = Path(TaskFactory.get_synthesis_output_path(str(source_path)))
+        output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_bytes(b"existing-video")
         table = FakeTable(
             [
@@ -357,6 +376,7 @@ class TestBatchOverwriteFlow:
     def test_collect_output_conflicts_only_checks_full_process(self, tmp_path):
         source_path = tmp_path / "source.mp4"
         output_path = Path(TaskFactory.get_synthesis_output_path(str(source_path)))
+        output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_bytes(b"existing-video")
 
         assert BatchProcessInterface._collect_output_conflicts(

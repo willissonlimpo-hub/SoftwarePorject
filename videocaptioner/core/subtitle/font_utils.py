@@ -1,10 +1,13 @@
 """Font discovery and loading utilities"""
 
+import hashlib
+import os
+import shutil
 from functools import lru_cache
 from pathlib import Path
 from typing import Dict, Optional, Union
 
-from fontTools.ttLib import TTFont
+from fontTools.ttLib import TTCollection, TTFont
 from PIL import ImageFont
 
 from videocaptioner.config import FONTS_PATH
@@ -18,8 +21,8 @@ logger = setup_logger("subtitle.font")
 def _get_font_family_name(font_path: Path, font_index: int = 0) -> Optional[str]:
     """Extract font family name from font file (cross-platform)"""
     try:
-        font = TTFont(str(font_path), fontNumber=font_index)
-        name_table = font.get("name")
+        with TTFont(str(font_path), fontNumber=font_index) as font:
+            name_table = font.get("name")
         if not name_table:
             return None
 
@@ -49,25 +52,81 @@ def _get_font_family_name(font_path: Path, font_index: int = 0) -> Optional[str]
         return None
 
 
+FONT_EXTENSIONS = {".ttf", ".otf", ".ttc", ".otc"}
+
+
+def font_faces(path):
+    """Read each family in a font collection, rejecting unreadable files."""
+    path = Path(path)
+    if path.suffix.lower() not in FONT_EXTENSIONS:
+        raise ValueError("请选择 TTF、OTF、TTC 或 OTC 字体文件")
+    count = 1
+    if path.suffix.lower() in {".ttc", ".otc"}:
+        with TTCollection(str(path)) as collection:
+            count = len(collection.fonts)
+    faces = []
+    for index in range(count):
+        name = _get_font_family_name(path, index)
+        if not name:
+            raise ValueError("无法读取字体名称：" + path.name)
+        ImageFont.truetype(str(path), 12, index=index)
+        faces.append({"name": name, "path": str(path), "index": index})
+    return faces
+
+
+def import_font_file(source):
+    """Keep an app-owned copy so fonts survive moving the original file."""
+    source = Path(source)
+    faces = font_faces(source)
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()[:16]
+    FONTS_PATH.mkdir(parents=True, exist_ok=True)
+    destination = FONTS_PATH / ("imported-" + digest + source.suffix.lower())
+    if not destination.exists():
+        shutil.copy2(source, destination)
+    clear_font_cache()
+    return [{**face, "path": str(destination)} for face in faces]
+
+
 @lru_cache(maxsize=1)
-def get_builtin_fonts() -> tuple[Dict[str, str], ...]:
-    """Get built-in fonts list with actual family names"""
-    builtin_fonts = []
-
+def get_builtin_fonts() -> tuple[Dict, ...]:
+    """Discover bundled and imported fonts, including font collections."""
+    fonts = []
     if FONTS_PATH.exists():
-        for font_file in FONTS_PATH.glob("*.[ot]tf*"):
-            family_name = _get_font_family_name(font_file)
-            if family_name:
-                builtin_fonts.append({"name": family_name, "path": str(font_file)})
-                logger.debug(f"Built-in font: {font_file.name} -> {family_name}")
-            else:
-                display_name = font_file.stem
-                builtin_fonts.append({"name": display_name, "path": str(font_file)})
-                logger.debug(
-                    f"Cannot get family name for {font_file.name}, using filename"
-                )
+        for file in sorted(FONTS_PATH.iterdir()):
+            if file.is_file() and file.suffix.lower() in FONT_EXTENSIONS:
+                try:
+                    fonts.extend(font_faces(file))
+                except Exception as error:
+                    logger.warning(f"Cannot load font {file.name}: {error}")
+    return tuple(fonts)
 
-    return tuple(builtin_fonts)
+
+@lru_cache(maxsize=128)
+def system_font_file(font_name):
+    """Resolve Windows display family names to the file Pillow can load."""
+    if os.name != "nt":
+        return None
+    import winreg
+
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            with winreg.OpenKey(hive, r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts") as key:
+                for index in range(winreg.QueryInfoKey(key)[1]):
+                    label, value, _ = winreg.EnumValue(key, index)
+                    names = label.removesuffix(" (TrueType)").removesuffix(" (OpenType)").split(" & ")
+                    if font_name.casefold() not in {name.casefold() for name in names}:
+                        continue
+                    file = Path(value)
+                    if not file.is_absolute():
+                        file = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts" / file
+                    try:
+                        faces = font_faces(file)
+                        return next((f for f in faces if f["name"] == font_name), faces[0])
+                    except Exception:
+                        continue
+        except OSError:
+            continue
+    return None
 
 
 @lru_cache(maxsize=64)
@@ -78,12 +137,16 @@ def get_font(size: int, font_name: str = "") -> FontType:
         for builtin in builtin_fonts:
             if builtin["name"] == font_name:
                 try:
-                    font = ImageFont.truetype(builtin["path"], size)
+                    font = ImageFont.truetype(builtin["path"], size, index=builtin.get("index", 0))
                     logger.debug(f"Loaded built-in font: '{font_name}'")
                     return font
                 except Exception as e:
                     logger.warning(f"Failed to load built-in font: {e}")
                     break
+
+        system = system_font_file(font_name)
+        if system:
+            return ImageFont.truetype(system["path"], size, index=system["index"])
 
         try:
             font = ImageFont.truetype(font_name, size)
@@ -92,13 +155,15 @@ def get_font(size: int, font_name: str = "") -> FontType:
         except (OSError, IOError):
             logger.warning(f"Cannot load font '{font_name}', using fallback")
 
-    fallback_fonts = [f["name"] for f in get_builtin_fonts()]
+    fallback_fonts = [f["path"] for f in get_builtin_fonts()]
     fallback_fonts.extend(
         [
             "PingFang SC",
             "Hiragino Sans GB",
             "Microsoft YaHei",
             "SimHei",
+            "msyh.ttc",
+            "simhei.ttf",
             "Arial Unicode MS",
             "Arial",
             "Helvetica",
@@ -131,9 +196,10 @@ def get_ass_to_pil_ratio(font_name: str) -> float:
     Returns:
         Conversion ratio (typically 1.4-1.5 for CJK fonts)
     """
-    # Find font file
-    font_path = None
-    for ext in [".ttf", ".otf", ".ttc"]:
+    # Resolve imported files by their actual family name.
+    matched = next((f for f in get_builtin_fonts() if f["name"] == font_name), None)
+    font_path = Path(matched["path"]) if matched else None
+    for ext in ([] if font_path else [".ttf", ".otf", ".ttc"]):
         candidates = list(FONTS_PATH.glob(f"**/{font_name}*{ext}"))
         if candidates:
             font_path = candidates[0]
@@ -150,10 +216,10 @@ def get_ass_to_pil_ratio(font_name: str) -> float:
         return 1.448
 
     try:
-        font = TTFont(str(font_path))
-        units_per_em = font["head"].unitsPerEm  # type: ignore
-        win_ascent = font["OS/2"].usWinAscent  # type: ignore
-        win_descent = font["OS/2"].usWinDescent  # type: ignore
+        with TTFont(str(font_path), fontNumber=matched.get("index", 0) if matched else 0) as font:
+            units_per_em = font["head"].unitsPerEm
+            win_ascent = font["OS/2"].usWinAscent
+            win_descent = font["OS/2"].usWinDescent
         ratio = (win_ascent + win_descent) / units_per_em
         logger.debug(f"Font metrics for {font_name}: ratio={ratio:.3f}")
         return ratio
@@ -166,5 +232,6 @@ def clear_font_cache():
     """Clear font cache"""
     get_builtin_fonts.cache_clear()
     get_font.cache_clear()
+    system_font_file.cache_clear()
     get_ass_to_pil_ratio.cache_clear()
     logger.debug("Font cache cleared")

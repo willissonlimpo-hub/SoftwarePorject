@@ -128,24 +128,21 @@ class SettingInterface(QWidget):
             self.tr("选择字幕的样式（颜色、大小、字体等）"),
             self.subtitleGroup,
         )
-        self.subtitleLayoutCard = HyperlinkCard(
-            "",
-            self.tr("修改"),
-            FIF.FONT,
-            self.tr("字幕布局"),
-            self.tr("选择字幕的布局（单语、双语）"),
-            self.subtitleGroup,
+        self.subtitleLayoutCard = ComboBoxSettingCard(
+            cfg.subtitle_layout, FIF.FONT, self.tr("字幕排布"),
+            texts=[v.value for v in cfg.subtitle_layout.validator.options],
+            parent=self.subtitleGroup,
         )
         self.needVideoCard = SwitchSettingCard(
             FIF.VIDEO,
-            self.tr("需要合成视频"),
+            self.tr("导出视频"),
             self.tr("开启时触发合成视频，关闭时跳过"),
             cfg.need_video,
             self.subtitleGroup,
         )
         self.softSubtitleCard = SwitchSettingCard(
             FIF.FONT,
-            self.tr("软字幕"),
+            self.tr("可关闭字幕"),
             self.tr("开启时字幕可在播放器中关闭或调整，关闭时字幕烧录到视频画面上"),
             cfg.soft_subtitle,
             self.subtitleGroup,
@@ -153,7 +150,7 @@ class SettingInterface(QWidget):
         self.videoQualityCard = ComboBoxSettingCard(
             cfg.video_quality,
             FIF.SPEED_HIGH,
-            self.tr("视频合成质量"),
+            self.tr("视频质量"),
             self.tr("硬字幕视频合成时的质量等级（质量越高文件越大，编码时间越长）"),
             texts=[quality.value for quality in cfg.video_quality.validator.options],  # type: ignore
             parent=self.subtitleGroup,
@@ -161,12 +158,20 @@ class SettingInterface(QWidget):
 
         # 保存配置卡片
         self.savePathCard = PushSettingCard(
-            self.tr("工作文件夹"),
+            self.tr("更改目录"),
             FIF.SAVE,
-            self.tr("工作目录路径"),
+            self.tr("下载目录"),
             cfg.get(cfg.work_dir),
             self.saveGroup,
         )
+
+        self.outputPathCard = PushSettingCard(
+            self.tr("更改目录"), FIF.FOLDER,
+            self.tr("结果目录"),
+            str(cfg.output_dir.value), self.saveGroup,
+        )
+        cfg.output_dir.valueChanged.connect(lambda path: self.outputPathCard.setContent(str(path)))
+        self.outputPathCard.setProperty("keepContent", True)
 
         # 个性化配置卡片
         self.cacheEnabledCard = SwitchSettingCard(
@@ -219,6 +224,7 @@ class SettingInterface(QWidget):
         self.subtitleGroup.addSettingCard(self.softSubtitleCard)
         self.subtitleGroup.addSettingCard(self.videoQualityCard)
 
+        self.saveGroup.addSettingCard(self.outputPathCard)
         self.saveGroup.addSettingCard(self.savePathCard)
         self.saveGroup.addSettingCard(self.cacheEnabledCard)
 
@@ -632,14 +638,15 @@ class SettingInterface(QWidget):
 
         # 保存路径
         self.savePathCard.clicked.connect(self.__onsavePathCardClicked)
+        self.outputPathCard.clicked.connect(self.choose_output_directory)
 
         # 字幕样式修改跳转
         self.subtitleStyleCard.linkButton.clicked.connect(
             lambda: self.window().switchTo(self.window().subtitleStyleInterface)  # type: ignore
         )
-        self.subtitleLayoutCard.linkButton.clicked.connect(
-            lambda: self.window().switchTo(self.window().subtitleStyleInterface)  # type: ignore
-        )
+        for item in (cfg.need_video, cfg.soft_subtitle, cfg.need_translate):
+            item.valueChanged.connect(self._sync_dependencies)
+        self._sync_dependencies()
 
         # 个性化
         self.cacheEnabledCard.checkedChanged.connect(self.__onCacheEnabledChanged)
@@ -659,6 +666,11 @@ class SettingInterface(QWidget):
             signalBus.video_quality_changed
         )
 
+    def _sync_dependencies(self, *args):
+        self.targetLanguageCard.setEnabled(cfg.need_translate.value)
+        self.softSubtitleCard.setEnabled(cfg.need_video.value)
+        self.videoQualityCard.setEnabled(cfg.need_video.value and not cfg.soft_subtitle.value)
+
     def __showRestartTooltip(self):
         """显示重启提示"""
         InfoBar.success(
@@ -667,6 +679,11 @@ class SettingInterface(QWidget):
             duration=INFOBAR_DURATION_SUCCESS,
             parent=self,
         )
+
+    def choose_output_directory(self):
+        folder = QFileDialog.getExistingDirectory(self, self.tr("选择结果保存目录"), str(cfg.output_dir.value))
+        if folder:
+            cfg.set(cfg.output_dir, folder)
 
     def __onsavePathCardClicked(self):
         """处理保存路径卡片点击事件"""

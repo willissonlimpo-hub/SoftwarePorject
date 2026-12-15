@@ -72,6 +72,9 @@ class TranscriptionSettingCard(QWidget):
         if self.faster_whisper_widget is not None:
             self.stacked_widget.addWidget(self.faster_whisper_widget)
 
+        for widget in (self.whisper_cpp_widget, self.whisper_api_widget, self.faster_whisper_widget):
+            if widget is not None and hasattr(widget, "language_card"):
+                widget.language_card.hide()
         self.main_layout.addWidget(self.stacked_widget)
 
     def refresh_summary(self, *args):
@@ -87,6 +90,7 @@ class TranscriptionSettingCard(QWidget):
     def on_model_changed(self, value):
         # 切换对应的设置界面
         model = resolve_transcribe_model(value)
+        self.setVisible(model in (TranscribeModelEnum.WHISPER_CPP, TranscribeModelEnum.WHISPER_API, TranscribeModelEnum.FASTER_WHISPER))
         if model == TranscribeModelEnum.WHISPER_CPP:
             self.stacked_widget.setCurrentWidget(self.whisper_cpp_widget)
         elif model == TranscribeModelEnum.WHISPER_API:

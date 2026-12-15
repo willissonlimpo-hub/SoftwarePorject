@@ -2,7 +2,6 @@ import json
 from pathlib import Path
 from typing import Optional, Tuple
 
-from PIL import ImageFont
 from PyQt5.QtCore import Qt, QThread, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QFontDatabase
 from PyQt5.QtWidgets import QFileDialog, QHBoxLayout, QVBoxLayout, QWidget
@@ -27,12 +26,14 @@ from videocaptioner.config import ASSETS_PATH, SUBTITLE_STYLE_PATH
 from videocaptioner.core.constant import INFOBAR_DURATION_SUCCESS, INFOBAR_DURATION_WARNING
 from videocaptioner.core.entities import SubtitleLayoutEnum, SubtitleRenderModeEnum
 from videocaptioner.core.subtitle import get_builtin_fonts, render_ass_preview, render_preview
+from videocaptioner.core.subtitle.font_utils import FONT_EXTENSIONS, import_font_file
 from videocaptioner.core.subtitle.style_manager import StyleMode
 from videocaptioner.core.subtitle.styles import RoundedBgStyle
 from videocaptioner.core.utils.platform_utils import open_folder
 from videocaptioner.ui.common.config import cfg
 from videocaptioner.ui.common.signal_bus import signalBus
 from videocaptioner.ui.common.studio_theme import polish_dialog
+from videocaptioner.ui.components.file_location_panel import FileLocationPanel
 from videocaptioner.ui.components.MySettingCard import (
     ColorSettingCard,
     ComboBoxSettingCard,
@@ -218,7 +219,7 @@ class SubtitleStyleInterface(QWidget):
         self.previewToolbar = QHBoxLayout()
         self.previewToolbar.setSpacing(10)
         self.styleNameComboBox = ComboBox(self.previewCard)
-        self.styleNameComboBox.setMinimumWidth(160)
+        self.styleNameComboBox.setMinimumWidth(128)
         self.styleNameComboBox.setAccessibleName(self.tr("字幕样式"))
         self.styleNameComboBox.setToolTip(self.tr("字幕样式"))
         self.newStyleButton = PushButton(FIF.ADD, self.tr("新建样式"), self.previewCard)
@@ -227,9 +228,17 @@ class SubtitleStyleInterface(QWidget):
         self.openStyleFolderButton.setAccessibleName(self.tr("打开样式文件夹"))
         self.previewToolbar.addWidget(self.styleNameComboBox, 1)
         self.previewToolbar.addWidget(self.newStyleButton)
+        self.importFontButton = PushButton(FIF.FONT, self.tr("导入字体"), self.previewCard)
+        self.importFontButton.setToolTip(self.tr("导入 TTF / OTF / TTC / OTC 字体，保存在软件中"))
+        self.importFontButton.clicked.connect(self.choose_font_files)
+        self.previewToolbar.addWidget(self.importFontButton)
         self.previewToolbar.addWidget(self.openStyleFolderButton)
         self.previewLayout.addLayout(self.previewToolbar)
         self.previewLayout.addWidget(self.previewTopWidget, 1)
+        self.locations = FileLocationPanel(self)
+        self.locations.change_button.hide()
+        self.previewLayout.addWidget(self.locations)
+        cfg.subtitle_preview_image.valueChanged.connect(self.refresh_style_locations)
 
 
     def _initSettingCards(self):
@@ -538,26 +547,16 @@ class SubtitleStyleInterface(QWidget):
 
         # 获取字体列表（内置字体 + 系统字体）
         builtin_fonts = get_builtin_fonts()
-        builtin_font_names = [f["name"] for f in builtin_fonts]
+        builtin_font_names = list(dict.fromkeys(f["name"] for f in builtin_fonts))
+        for path in dict.fromkeys(f["path"] for f in builtin_fonts):
+            QFontDatabase.addApplicationFont(path)
 
         fontDatabase = QFontDatabase()
         fontFamilies = fontDatabase.families()
 
-        # 过滤系统字体：
-        # 1. 排除私有字体（以 . 开头）
-        # 2. 排除已有的内置字体
-        # 3. 只保留 PIL 能实际加载的字体（用于圆角背景渲染）
-        system_fonts = []
-        for font_name in fontFamilies:
-            if font_name.startswith(".") or font_name in builtin_font_names:
-                continue
-            # 测试 PIL 是否能加载此字体
-            try:
-                ImageFont.truetype(font_name, 12)  # 测试用小尺寸
-                system_fonts.append(font_name)
-            except (OSError, IOError):
-                # PIL 无法加载，跳过此字体
-                pass
+        # ASS uses system families directly; Pillow resolves Windows families to files.
+        system_fonts = [name for name in fontFamilies
+                        if not name.startswith((".", "@")) and name not in builtin_font_names]
 
         # 合并字体列表：内置字体在最前面
         all_fonts = builtin_font_names + sorted(system_fonts)
@@ -1046,9 +1045,21 @@ class SubtitleStyleInterface(QWidget):
         exact = SUBTITLE_STYLE_PATH / f"{style_name}.json"
         return exact
 
+    def refresh_style_locations(self, *args):
+        background = cfg.subtitle_preview_image.value
+        if not background or not Path(background).is_file():
+            defaults = DEFAULT_BG_LANDSCAPE if self.orientationCard.comboBox.currentText() == "横屏" else DEFAULT_BG_PORTRAIT
+            background = str(defaults["path"])
+        self.locations.set_inputs([background])
+        name = self.styleNameComboBox.currentText()
+        if name:
+            path = self._resolve_style_path(name)
+            self.locations.set_outputs([str(path)], completed=path.exists(), note='输入为预览背景图；输出为样式配置。样式修改会自动保存，不会改动原视频。')
+
     def loadStyle(self, style_name):
         """加载指定样式（根据当前渲染模式加载对应格式）"""
         style_path = self._resolve_style_path(style_name)
+        self.refresh_style_locations()
 
         if not style_path.exists():
             return
@@ -1167,6 +1178,7 @@ class SubtitleStyleInterface(QWidget):
             self._saveRoundedBgStyle(style_path)
         else:
             self._saveAssStyle(style_path)
+        self.refresh_style_locations()
 
     def _saveAssStyle(self, style_path: Path):
         """保存 ASS 样式 (.json)"""
@@ -1222,13 +1234,44 @@ class SubtitleStyleInterface(QWidget):
         with open(style_path, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
 
+    def choose_font_files(self):
+        paths, _ = QFileDialog.getOpenFileNames(
+            self, self.tr("导入字体"), "", "字体文件 (*.ttf *.otf *.ttc *.otc)"
+        )
+        if paths:
+            self.import_fonts(paths)
+
+    def import_fonts(self, paths):
+        families, errors = [], []
+        for path in paths:
+            try:
+                faces = import_font_file(path)
+                QFontDatabase.addApplicationFont(faces[0]["path"])
+                families.extend(face["name"] for face in faces)
+            except Exception as error:
+                errors.append(Path(path).name + "：" + str(error))
+        families = list(dict.fromkeys(families))
+        if families:
+            for card in (self.assPrimaryFontCard, self.assSecondaryFontCard, self.roundedFontCard):
+                for family in families:
+                    if card.comboBox.findText(family) < 0:
+                        card.comboBox.addItem(family)
+            if cfg.subtitle_render_mode.value == SubtitleRenderModeEnum.ROUNDED_BG:
+                self.roundedFontCard.setCurrentText(families[0])
+            else:
+                self.assPrimaryFontCard.setCurrentText(families[0])
+            InfoBar.success("字体已导入", "、".join(families), parent=self, duration=3000)
+        if errors:
+            InfoBar.warning("部分字体未导入", "\n".join(errors), parent=self, duration=5000)
+        return families
+
     def dragEnterEvent(self, event):
         """拖入事件：检查是否为图片文件"""
         if event.mimeData().hasUrls():
             # 检查是否有图片文件
             for url in event.mimeData().urls():
                 file_path = url.toLocalFile()
-                if file_path.lower().endswith((".png", ".jpg", ".jpeg")):
+                if Path(file_path).suffix.lower() in FONT_EXTENSIONS | {".png", ".jpg", ".jpeg"}:
                     event.accept()
                     return
         event.ignore()
@@ -1236,6 +1279,9 @@ class SubtitleStyleInterface(QWidget):
     def dropEvent(self, event):
         """放下事件：将图片设置为预览背景"""
         files = [u.toLocalFile() for u in event.mimeData().urls()]
+        fonts = [p for p in files if Path(p).suffix.lower() in FONT_EXTENSIONS]
+        if fonts:
+            self.import_fonts(fonts)
         for file_path in files:
             # 检查是否为图片文件
             if file_path.lower().endswith((".png", ".jpg", ".jpeg")):

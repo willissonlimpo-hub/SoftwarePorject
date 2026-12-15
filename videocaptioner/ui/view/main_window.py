@@ -146,7 +146,7 @@ class MainWindow(FramelessMainWindow):
             "调整字体、配色与排布，实时预览字幕效果。",
         )
         self._add_navigation(
-            self.llmLogsInterface, FIF.HISTORY, "请求日志", "查看模型调用记录、耗时与处理详情。"
+            self.llmLogsInterface, FIF.HISTORY, "运行记录", "查看各功能耗时、模型用量与请求详情。"
         )
         self.sidebar_layout.addStretch(1)
         self._add_navigation(

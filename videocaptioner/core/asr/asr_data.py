@@ -249,6 +249,8 @@ class ASRData:
 
         if save_path.endswith(".srt"):
             self.to_srt(save_path=save_path, layout=layout)
+        elif save_path.endswith(".vtt"):
+            self.to_vtt(save_path=save_path, layout=layout)
         elif save_path.endswith(".txt"):
             self.to_txt(save_path=save_path, layout=layout)
         elif save_path.endswith(".json"):
@@ -427,34 +429,18 @@ class ASRData:
                 f.write(ass_content)
         return ass_content
 
-    def to_vtt(self, save_path=None) -> str:
-        """Convert to WebVTT subtitle format
-
-        Args:
-            save_path: Optional save path
-
-        Returns:
-            WebVTT format subtitle content
-        """
-        raise NotImplementedError("WebVTT format is not supported")
-        # # WebVTT头部
-        # vtt_lines = ["WEBVTT\n"]
-
-        # for n, seg in enumerate(self.segments, 1):
-        #     # 转换时间戳格式从毫秒到 HH:MM:SS.mmm
-        #     start_time = seg._ms_to_srt_time(seg.start_time).replace(",", ".")
-        #     end_time = seg._ms_to_srt_time(seg.end_time).replace(",", ".")
-
-        #     # 添加序号（可选）和时间戳
-        #     vtt_lines.append(f"{n}\n{start_time} --> {end_time}\n{seg.transcript}\n")
-
-        # vtt_text = "\n".join(vtt_lines)
-
-        # if save_path:
-        #     with open(save_path, "w", encoding="utf-8") as f:
-        #         f.write(vtt_text)
-
-        # return vtt_text
+    def to_vtt(self, save_path=None, layout=SubtitleLayoutEnum.ORIGINAL_ON_TOP) -> str:
+        """Export WebVTT while preserving the selected bilingual layout."""
+        srt = self.to_srt(layout=layout)
+        # Only timestamp lines change; punctuation in subtitle text is preserved.
+        content = "WEBVTT\n\n" + re.sub(
+            r"(?m)^(\d{2,}:\d{2}:\d{2}),(\d{3}) --> (\d{2,}:\d{2}:\d{2}),(\d{3})$",
+            r"\1.\2 --> \3.\4", srt,
+        )
+        if save_path:
+            with open(handle_long_path(save_path), "w", encoding="utf-8") as stream:
+                stream.write(content)
+        return content
 
     def merge_segments(
         self, start_index: int, end_index: int, merged_text: Optional[str] = None

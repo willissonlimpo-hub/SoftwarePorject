@@ -1,3 +1,4 @@
+
 """翻译器基类"""
 
 import atexit
@@ -7,6 +8,7 @@ from typing import Callable, List, Optional
 
 from videocaptioner.core.asr.asr_data import ASRData, ASRDataSeg
 from videocaptioner.core.entities import SubtitleProcessData
+from videocaptioner.core.llm.context import submit_with_context
 from videocaptioner.core.translate.types import TargetLanguage
 from videocaptioner.core.utils.cache import generate_cache_key, get_translate_cache
 from videocaptioner.core.utils.logger import setup_logger
@@ -89,7 +91,7 @@ class BaseTranslator(ABC):
         total_segments = sum(len(c) for c in chunks)
 
         for chunk in chunks:
-            future = self.executor.submit(self._safe_translate_chunk, chunk)
+            future = submit_with_context(self.executor, self._safe_translate_chunk, chunk)
             future_to_chunk[future] = chunk
 
         for future in as_completed(future_to_chunk):

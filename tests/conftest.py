@@ -80,3 +80,14 @@ def assert_translation_quality(original: str, translated: str, expected_keywords
         f"  Translated: {translated}\n"
         f"  Expected keywords: {expected_keywords}"
     )
+
+
+@pytest.fixture(autouse=True)
+def isolate_request_history(monkeypatch, tmp_path_factory):
+    """Tests never append synthetic operations to the user's real history."""
+    from videocaptioner.core.llm import request_logger
+    from videocaptioner.core.llm.context import clear_task_context
+    monkeypatch.setattr(request_logger, "LLM_LOG_FILE", tmp_path_factory.mktemp("request-history") / "test-requests.jsonl")
+    clear_task_context()
+    yield
+    clear_task_context()

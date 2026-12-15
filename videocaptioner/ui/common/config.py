@@ -310,6 +310,8 @@ class Config(QConfig):
 
     # ------------------- 保存配置 -------------------
     work_dir = ConfigItem("Save", "Work_Dir", WORK_PATH, FolderValidator())
+    workflow_mode = ConfigItem("Processing", "Workflow_Mode", "review")
+    output_dir = ConfigItem("Save", "Output_Dir", str(WORK_PATH / "outputs"))
 
     # ------------------- 软件页面配置 -------------------
     appearanceVersion = ConfigItem("MainWindow", "AppearanceVersion", 0)

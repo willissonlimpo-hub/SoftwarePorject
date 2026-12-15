@@ -6,13 +6,14 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from PyQt5.QtCore import QStandardPaths, Qt, pyqtSignal
+from PyQt5.QtCore import QSize, QStandardPaths, Qt, pyqtSignal
 from PyQt5.QtGui import QColor, QFont, QPixmap
 from PyQt5.QtWidgets import (
     QApplication,
     QFileDialog,
     QHBoxLayout,
     QLabel,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -20,16 +21,14 @@ from qfluentwidgets import (
     Action,
     BodyLabel,
     CardWidget,
-    CommandBar,
     FluentIcon,
     InfoBar,
-    InfoBarPosition,
     PillPushButton,
     PrimaryPushButton,
     ProgressRing,
     PushButton,
     RoundMenu,
-    TransparentDropDownPushButton,
+    ScrollArea,
 )
 
 from videocaptioner.config import RESOURCE_PATH
@@ -41,21 +40,57 @@ from videocaptioner.core.constant import (
 from videocaptioner.core.entities import (
     SupportedAudioFormats,
     SupportedVideoFormats,
-    TranscribeModelEnum,
+    TranscribeLanguageEnum,
+    TranscribeOutputFormatEnum,
     TranscribeTask,
     VideoInfo,
     get_transcribe_model_display_name,
     resolve_transcribe_model,
 )
-from videocaptioner.core.utils.platform_utils import get_available_transcribe_models, open_folder
+from videocaptioner.core.utils.platform_utils import get_available_transcribe_models
 from videocaptioner.ui.common.config import cfg
+from videocaptioner.ui.common.file_paths import (
+    absolute_path,
+    transcription_outputs,
+)
 from videocaptioner.ui.common.signal_bus import signalBus
 from videocaptioner.ui.common.studio_theme import colors, label, polish_dialog, studio_font
+from videocaptioner.ui.components.file_location_panel import FileLocationPanel
+from videocaptioner.ui.components.option_controls import ConfigCombo, option_field
 from videocaptioner.ui.components.transcription_setting_card import TranscriptionSettingCard
 from videocaptioner.ui.components.TranscriptionSettingDialog import TranscriptionSettingDialog
 from videocaptioner.ui.task_factory import TaskFactory
 from videocaptioner.ui.thread.transcript_thread import TranscriptThread
 from videocaptioner.ui.thread.video_info_thread import VideoInfoThread
+
+
+class MediaThumbnail(QLabel):
+    """Keep the original frame sharp as the preview area changes size."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._source_pixmap = QPixmap()
+        self.setMinimumSize(180, 110)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setAlignment(Qt.AlignCenter)
+
+    def sizeHint(self):
+        return QSize(360, 203)
+
+    def setPixmap(self, pixmap):
+        self._source_pixmap = pixmap
+        self._fit_frame()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_frame()
+
+    def _fit_frame(self):
+        if not self._source_pixmap.isNull():
+            super().setPixmap(self._source_pixmap.scaled(
+                self._source_pixmap.size().boundedTo(self.size()),
+                Qt.KeepAspectRatio, Qt.SmoothTransformation
+            ))
 
 
 class VideoInfoCard(CardWidget):
@@ -74,7 +109,8 @@ class VideoInfoCard(CardWidget):
 
     def setup_ui(self) -> None:
         self.setObjectName("transcription_video_card")
-        self.setFixedHeight(196)
+        self.setMinimumHeight(238)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
         self.main_layout = QHBoxLayout(self)
         self.main_layout.setContentsMargins(20, 15, 20, 15)
@@ -85,12 +121,11 @@ class VideoInfoCard(CardWidget):
         self.setup_button_layout()
 
     def setup_thumbnail(self) -> None:
-        self.video_thumbnail = QLabel(self)
+        self.video_thumbnail = MediaThumbnail(self)
         self.video_thumbnail.setObjectName("transcription_thumbnail")
-        self.video_thumbnail.setFixedSize(224, 144)
         self.video_thumbnail.setAlignment(Qt.AlignCenter)
         self.video_thumbnail.setPixmap(FluentIcon.VIDEO.icon(color=QColor(colors()["muted"])).pixmap(40, 40))
-        self.main_layout.addWidget(self.video_thumbnail, 0, Qt.AlignLeft)
+        self.main_layout.addWidget(self.video_thumbnail, 5)
 
     def setup_info_layout(self) -> None:
         self.info_layout = QVBoxLayout()
@@ -102,10 +137,11 @@ class VideoInfoCard(CardWidget):
         self.video_title.setProperty("role", "field")
         self.video_title.setFont(studio_font(14, QFont.DemiBold))
         self.video_title.setWordWrap(True)
+        self.video_title.setMaximumHeight(52)
         self.info_layout.addWidget(self.video_title, alignment=Qt.AlignTop)  # type: ignore
 
-        self.details_layout = QHBoxLayout()
-        self.details_layout.setSpacing(16)
+        self.details_layout = QVBoxLayout()
+        self.details_layout.setSpacing(10)
 
         self.resolution_info = self.create_pill_button(self.tr("画质"), 110)
         self.file_size_info = self.create_pill_button(self.tr("文件大小"), 110)
@@ -123,14 +159,15 @@ class VideoInfoCard(CardWidget):
         self.details_layout.addWidget(self.duration_info)
         self.details_layout.addWidget(self.audio_track_button)
         self.details_layout.addWidget(self.progress_ring)
-        self.details_layout.addStretch(1)
         self.info_layout.addLayout(self.details_layout)
-        self.main_layout.addLayout(self.info_layout)  # type: ignore
+        self.info_layout.addStretch(1)
+        self.main_layout.addLayout(self.info_layout, 4)  # type: ignore
 
     def create_pill_button(self, text: str, width: int) -> QWidget:
         if text != self.tr("音轨"):
             value = label("—", "caption", self)
             value.setToolTip(text)
+            value.setWordWrap(False)
             return value
         button = PillPushButton(text, self)
         button.setObjectName("transcription_info_pill")
@@ -141,22 +178,21 @@ class VideoInfoCard(CardWidget):
         return button
 
     def setup_button_layout(self) -> None:
-        self.button_layout = QVBoxLayout()
+        self.button_layout = QHBoxLayout()
+        self.button_layout.setContentsMargins(0, 4, 0, 0)
+        self.button_layout.addStretch()
         self.open_folder_button = PushButton(self.tr("打开文件夹"), self)
         self.open_folder_button.setObjectName("transcription_open_folder_button")
         self.open_folder_button.setFixedHeight(38)
         self.start_button = PrimaryPushButton(self.tr("开始转录"), self)
         self.start_button.setObjectName("transcription_start_button")
         self.start_button.setFixedHeight(38)
-        self.button_layout.addWidget(self.open_folder_button)
+        self.open_folder_button.hide()
         self.button_layout.addWidget(self.start_button)
 
         self.start_button.setDisabled(True)
 
-        button_widget = QWidget()
-        button_widget.setLayout(self.button_layout)
-        button_widget.setFixedWidth(130)
-        self.main_layout.addWidget(button_widget)  # type: ignore
+        self.info_layout.addLayout(self.button_layout)
 
     def update_info(self, video_info: VideoInfo) -> None:
         """更新视频信息显示"""
@@ -164,6 +200,7 @@ class VideoInfoCard(CardWidget):
         self.video_info = video_info
 
         self.video_title.setText(video_info.file_name.rsplit(".", 1)[0])
+        self.video_title.setToolTip(video_info.file_path)
         self.resolution_info.setText(
             self.tr("画质: ") + f"{video_info.width}x{video_info.height}"
         )
@@ -253,11 +290,7 @@ class VideoInfoCard(CardWidget):
         if not Path(thumbnail_path).exists():
             thumbnail_path = RESOURCE_PATH / "assets" / "audio-thumbnail.png"
 
-        pixmap = QPixmap(str(thumbnail_path)).scaled(
-            self.video_thumbnail.size(),
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.SmoothTransformation,  # type: ignore
-        )
+        pixmap = QPixmap(str(thumbnail_path))
         self.video_thumbnail.setPixmap(pixmap)
 
     def setup_signals(self) -> None:
@@ -265,40 +298,31 @@ class VideoInfoCard(CardWidget):
         self.open_folder_button.clicked.connect(self.on_open_folder_clicked)
 
     def on_start_button_clicked(self):
-        """开始转录按钮点击事件"""
-        self.progress_ring.setValue(0)
-        self.progress_ring.show()
-        self.start_button.setDisabled(True)
-        self.start_transcription()
+        if not self.transcription_interface.is_processing:
+            self.start_transcription()
 
     def on_open_folder_clicked(self):
         """打开文件夹按钮点击事件"""
-        if self.task and self.task.output_path:
-            original_subtitle_save_path = Path(str(self.task.output_path))
-            target_dir = str(
-                original_subtitle_save_path.parent
-                if original_subtitle_save_path.exists()
-                else Path(str(self.task.file_path)).parent
-            )
-            open_folder(target_dir)
-        else:
-            InfoBar.warning(
-                self.tr("警告"),
-                self.tr("没有可用的字幕文件夹"),
-                duration=INFOBAR_DURATION_WARNING,
-                parent=self,
-            )
+        self.transcription_interface.locations.open_output()
 
     def start_transcription(self, need_create_task=True):
         """开始转录过程"""
-        self.transcription_interface.is_processing = True  # type: ignore
-        self.start_button.setEnabled(False)
-
+        if self.transcription_interface.is_processing:
+            return
         if need_create_task:
+            if not self.video_info:
+                return
             self.task = TaskFactory.create_transcribe_task(self.video_info.file_path)
 
         if not self.task:
             return
+        self.transcription_interface.set_busy(True)
+        self.start_button.setText("正在转录")
+        self.progress_ring.show()
+        self.transcription_interface.task = self.task
+        self.transcription_interface.locations.set_inputs([self.task.file_path])
+        self.transcription_interface.locations.set_outputs(transcription_outputs(self.task))
+        self.transcription_interface.locations.set_busy(True)
 
         # 将选中的音轨索引作为临时属性传递给 task
         self.task.selected_audio_track_index = self.selected_audio_track_index  # type: ignore
@@ -311,14 +335,17 @@ class VideoInfoCard(CardWidget):
 
     def on_transcript_progress(self, value, message):
         """更新转录进度"""
-        self.start_button.setText(message)
+        self.start_button.setToolTip(message)
         self.progress_ring.setValue(value)
 
     def on_transcript_error(self, error):
         """处理转录错误"""
-        self.transcription_interface.is_processing = False  # type: ignore
+        self.transcription_interface.set_busy(False)
+        self.transcription_interface.failed.emit()
+        self.transcription_interface.locations.set_busy(False)
         self.start_button.setEnabled(True)
         self.start_button.setText(self.tr("重新转录"))
+        self.start_button.setToolTip("")
         self.progress_ring.hide()
         InfoBar.error(
             self.tr("转录失败"),
@@ -330,7 +357,7 @@ class VideoInfoCard(CardWidget):
     def on_transcript_finished(self, task):
         """转录完成处理"""
         self.start_button.setEnabled(True)
-        self.start_button.setText(self.tr("转录完成"))
+        self.start_button.setText(self.tr("重新转录"))
         self.progress_ring.hide()
         self.finished.emit(task)
 
@@ -355,6 +382,7 @@ class TranscriptionInterface(QWidget):
     """转录界面类,用于显示视频信息和转录进度"""
 
     finished = pyqtSignal(str, str)
+    failed = pyqtSignal()
 
     def __init__(self, parent: Optional[QWidget] = None):
         super().__init__(parent)
@@ -370,7 +398,15 @@ class TranscriptionInterface(QWidget):
 
     def _init_ui(self) -> None:
         """初始化UI"""
-        self.main_layout = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.scroll_area = ScrollArea(self)
+        self.scroll_area.setWidgetResizable(True)
+        self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.content = QWidget()
+        self.scroll_area.setWidget(self.content)
+        outer.addWidget(self.scroll_area)
+        self.main_layout = QVBoxLayout(self.content)
         self.main_layout.setObjectName("main_layout")
         self.main_layout.setContentsMargins(0, 0, 0, 0)
         self.main_layout.setSpacing(18)
@@ -380,97 +416,37 @@ class TranscriptionInterface(QWidget):
         self._setup_command_bar()
 
         self.video_info_card = VideoInfoCard(self)
-        self.main_layout.addWidget(self.video_info_card)
+        self.main_layout.addWidget(self.video_info_card, 1)
+        self.locations = FileLocationPanel(self)
+        self.main_layout.addWidget(self.locations)
+        self._locations_complete = False
+        for item in (cfg.output_dir, cfg.transcribe_output_format, cfg.transcribe_model, cfg.transcribe_language):
+            item.valueChanged.connect(self.refresh_locations)
 
         # 添加转录设置卡片
         self.transcription_setting_card = TranscriptionSettingCard(self)
         self.main_layout.addWidget(self.transcription_setting_card)
-        self.main_layout.addStretch(1)
 
     def _setup_command_bar(self):
-        """设置命令栏"""
-        self.command_bar = CommandBar(self)
-        self.command_bar.setObjectName("transcription_command_bar")
-        self.command_bar.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        self.command_bar.setFixedHeight(40)
-
-        # 添加打开文件按钮
-        self.open_file_action = Action(FluentIcon.FOLDER, self.tr("打开文件"))
-        self.open_file_action.triggered.connect(self._on_file_select)
-        self.command_bar.addAction(self.open_file_action)
-
-        self.command_bar.addSeparator()
-
-        # 添加转录模型选择按钮
-        self.model_button = TransparentDropDownPushButton(
-            self.tr("转录模型"), self, FluentIcon.MICROPHONE
-        )
-        self.model_button.setFixedHeight(34)
-        self.model_button.setMinimumWidth(180)
-
-        self.model_menu = RoundMenu(parent=self)
-        # 只显示当前平台可用的模型（macOS 上不显示 FasterWhisper）
-        available_models = get_available_transcribe_models()
-        for model in available_models:
-            if (
-                model == TranscribeModelEnum.WHISPER_API
-                or model == TranscribeModelEnum.BIJIAN
-                or model == TranscribeModelEnum.JIANYING
-            ):
-                self.model_menu.addActions(
-                    [
-                        Action(
-                            FluentIcon.GLOBE,
-                            get_transcribe_model_display_name(model),
-                        ),
-                    ]
-                )
-            else:
-                self.model_menu.addActions(
-                    [
-                        Action(
-                            FluentIcon.ROBOT,
-                            get_transcribe_model_display_name(model),
-                        ),
-                    ]
-                )
-        self.model_button.setMenu(self.model_menu)
-        self.command_bar.addWidget(self.model_button)
-
-        self.command_bar.addSeparator()
-
-        # 添加输出设置按钮
-        self.command_bar.addAction(
-            Action(FluentIcon.SETTING, self.tr("输出设置"), triggered=self._show_output_settings)
-        )
-
-        # 使用普通 QWidget 包裹命令栏，保证背景和圆角样式正常显示
         self.command_container = QWidget(self)
-        self.command_container.setObjectName("transcription_command_container")
-
-        command_layout = QHBoxLayout(self.command_container)
-        command_layout.setContentsMargins(6, 5, 6, 5)
-        command_layout.setSpacing(0)
-        command_layout.addWidget(self.command_bar)
-
+        layout = QHBoxLayout(self.command_container)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(12)
+        self.open_file_button = PushButton(FluentIcon.FOLDER, '选择素材', self)
+        self.open_file_button.clicked.connect(self._on_file_select)
+        layout.addWidget(self.open_file_button, 0, Qt.AlignBottom)
+        self.model_button = ConfigCombo(cfg.transcribe_model, [(get_transcribe_model_display_name(m), m) for m in get_available_transcribe_models()], self)
+        self.language_combo = ConfigCombo(cfg.transcribe_language, [(v.value, v) for v in TranscribeLanguageEnum], self)
+        self.format_combo = ConfigCombo(cfg.transcribe_output_format, [(v.value, v) for v in TranscribeOutputFormatEnum], self)
+        layout.addWidget(option_field('识别引擎', self.model_button), 2)
+        layout.addWidget(option_field('识别语言', self.language_combo), 1)
+        layout.addWidget(option_field('字幕格式', self.format_combo), 1)
         self.main_layout.addWidget(self.command_container)
 
-    def _setup_signals(self) -> None:
-        """设置信号连接"""
+    def _setup_signals(self):
         self.video_info_card.finished.connect(self._on_transcript_finished)
-
-        # 设置模型选择菜单的信号连接
-        for action in self.model_menu.actions():
-            action.triggered.connect(
-                lambda checked, text=action.text(): self.on_transcription_model_changed(
-                    text
-                )
-            )
-
-        # 全局信号连接
-        signalBus.transcription_model_changed.connect(
-            self.on_transcription_model_changed
-        )
+        cfg.transcribe_model.valueChanged.connect(self.on_transcription_model_changed)
+        signalBus.transcription_model_changed.connect(self.on_transcription_model_changed)
 
     def _setup_style(self):
         self.video_info_card.setBorderRadius(16)
@@ -491,29 +467,18 @@ class TranscriptionInterface(QWidget):
     def on_transcription_model_changed(self, model_name: str):
         """处理转录模型改变"""
         model = resolve_transcribe_model(model_name)
-        display_name = (
-            get_transcribe_model_display_name(model)
-            if model is not None
-            else model_name
-        )
-        self.model_button.setText(self.tr(display_name))
+        self.model_button.sync(model or model_name)
         self.transcription_setting_card.on_model_changed(model or model_name)
         if model is not None:
             cfg.set(cfg.transcribe_model, model)
 
-    def _on_transcript_finished(self, task: TranscribeTask):
-        """转录完成处理"""
-        self.is_processing = False
+    def _on_transcript_finished(self, task):
+        self.set_busy(False)
+        self._locations_complete = True
+        outputs = [p for p in transcription_outputs(task) if Path(p).is_file()]
+        self.locations.set_outputs(outputs or [task.output_path], completed=True)
         if task.need_next_task:
             self.finished.emit(task.output_path, task.file_path)
-
-            InfoBar.success(
-                self.tr("转录完成"),
-                self.tr("开始字幕优化..."),
-                duration=INFOBAR_DURATION_SUCCESS,
-                position=InfoBarPosition.BOTTOM,
-                parent=self.parent(),
-            )
 
     def _on_file_select(self):
         """文件选择处理"""
@@ -530,8 +495,26 @@ class TranscriptionInterface(QWidget):
         if file_path:
             self.update_info(file_path)
 
-    def update_info(self, file_path):
+    def refresh_locations(self, *args):
+        if self.is_processing or self._locations_complete:
+            return
+        source = getattr(self, '_source_path', None)
+        if not source:
+            return
+        task = self.task if self.task and self.task.need_next_task else TaskFactory.create_transcribe_task(source)
+        self.locations.set_inputs([source])
+        self.locations.set_outputs(transcription_outputs(task))
+
+    def update_info(self, file_path, keep_task=False):
         """设置UI"""
+        if self.is_processing and not keep_task:
+            return
+        self._source_path = absolute_path(file_path)
+        self._locations_complete = False
+        if not keep_task:
+            self.task = None
+            self.video_info_card.task = None
+        self.refresh_locations()
         self.video_info_thread = VideoInfoThread(file_path)
         self.video_info_thread.finished.connect(self.video_info_card.update_info)
         self.video_info_thread.error.connect(self._on_video_info_error)
@@ -551,11 +534,17 @@ class TranscriptionInterface(QWidget):
         """设置任务并更新UI"""
         self.task = task
         self.video_info_card.set_task(self.task)
-        self.update_info(self.task.file_path)
+        self.update_info(self.task.file_path, keep_task=True)
+
+    def set_busy(self, running):
+        self.is_processing = running
+        self.command_container.setEnabled(not running)
+        self.transcription_setting_card.setEnabled(not running)
+        self.video_info_card.audio_track_button.setEnabled(not running)
+        self.video_info_card.start_button.setEnabled(not running)
+        self.locations.set_busy(running)
 
     def process(self):
-        """主处理函数"""
-        self.is_processing = True
         self.video_info_card.start_transcription(need_create_task=False)
 
     def dragEnterEvent(self, event):

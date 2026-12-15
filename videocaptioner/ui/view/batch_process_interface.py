@@ -29,8 +29,6 @@ from qfluentwidgets import (
 )
 
 from videocaptioner.core.constant import (
-    INFOBAR_DURATION_INFO,
-    INFOBAR_DURATION_SUCCESS,
     INFOBAR_DURATION_WARNING,
 )
 from videocaptioner.core.entities import (
@@ -40,9 +38,14 @@ from videocaptioner.core.entities import (
     SupportedSubtitleFormats,
     SupportedVideoFormats,
 )
-from videocaptioner.core.utils.platform_utils import open_folder
 from videocaptioner.ui.common.config import cfg
+from videocaptioner.ui.common.file_paths import (
+    absolute_path,
+    subtitle_outputs,
+    transcription_outputs,
+)
 from videocaptioner.ui.common.studio_theme import EmptyTableState, colors, studio_font
+from videocaptioner.ui.components.file_location_panel import FileLocationPanel
 from videocaptioner.ui.components.OverwriteConfirmDialog import confirm_overwrite
 from videocaptioner.ui.task_factory import TaskFactory
 from videocaptioner.ui.thread.batch_process_thread import (
@@ -61,6 +64,8 @@ class BatchProcessInterface(QWidget):
 
         self.init_ui()
         self.setup_connections()
+        self._task_type = self.task_type_combo.currentText()
+        self.update_controls()
 
     def init_ui(self):
         # 创建主布局
@@ -100,15 +105,23 @@ class BatchProcessInterface(QWidget):
 
         # 创建任务表格
         self.task_table = TableWidget()
-        self.task_table.setColumnCount(3)
-        self.task_table.setHorizontalHeaderLabels(["文件名", "进度", "状态"])
+        self.task_table.setColumnCount(5)
+        self.task_table.setHorizontalHeaderLabels(["文件名", "进度", "状态", "输入完整路径", "输出文件"])
 
         # 设置表格样式
         self.task_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
         self.task_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Fixed)
         self.task_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Fixed)
-        self.task_table.setColumnWidth(1, 250)  # 进度条列宽
-        self.task_table.setColumnWidth(2, 160)  # 状态列宽
+        self.task_table.setColumnWidth(1, 120)  # 进度条列宽
+        self.task_table.setColumnWidth(2, 100)  # 状态列宽
+
+        self.task_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Interactive)
+        self.task_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.Interactive)
+        self.task_table.setColumnHidden(3, True)
+        self.task_table.setColumnWidth(3, 220)
+        self.task_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.Stretch)
+        self.task_table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.task_table.itemSelectionChanged.connect(self.show_selected_locations)
 
         # 设置行高
         self.task_table.verticalHeader().setDefaultSectionSize(56)  # 设置默认行高
@@ -130,7 +143,11 @@ class BatchProcessInterface(QWidget):
 
         # 添加到主布局
         main_layout.addLayout(top_layout)
+        self.locations = FileLocationPanel(self)
+        self.locations.set_outputs([], note=f"结果目录：{absolute_path(cfg.output_dir.value)}。选择队列中的文件可查看完整输入、输出路径。")
+        main_layout.addWidget(self.locations)
         main_layout.addWidget(self.task_table)
+        cfg.output_dir.valueChanged.connect(self.refresh_pending_locations)
 
         # 连接信号
         self.add_file_btn.clicked.connect(self.on_add_file_clicked)
@@ -139,6 +156,7 @@ class BatchProcessInterface(QWidget):
         self.task_type_combo.currentTextChanged.connect(self.on_task_type_changed)
 
     def setup_connections(self):
+        self.batch_thread.task_results.connect(self.update_actual_outputs)
         # 批处理线程信号连接
         self.batch_thread.task_progress.connect(self.update_task_progress)
         self.batch_thread.task_error.connect(self.on_task_error)
@@ -224,8 +242,8 @@ class BatchProcessInterface(QWidget):
         # 对有效文件按文件名排序
         valid_files.sort(key=lambda x: os.path.basename(x).lower())
 
-        # 如果表格为空，自动检测文件类型并设置任务类型
-        if self.task_table.rowCount() == 0 and self.task_type_combo.currentIndex() == 0:
+        # 空队列按首个文件识别任务类型。
+        if self.task_table.rowCount() == 0:
             first_file = valid_files[0].lower()
             is_subtitle = any(
                 first_file.endswith(f".{fmt.value}") for fmt in SupportedSubtitleFormats
@@ -289,7 +307,52 @@ class BatchProcessInterface(QWidget):
             if any(f.lower().endswith(ext) for ext in valid_extensions)
         ]
 
+    def preview_outputs(self, file_path):
+        kind = BatchTaskType(self.task_type_combo.currentText())
+        if kind == BatchTaskType.SUBTITLE:
+            return subtitle_outputs(TaskFactory.create_subtitle_task(file_path))
+        trans = TaskFactory.create_transcribe_task(file_path, need_next_task=kind != BatchTaskType.TRANSCRIBE)
+        if kind == BatchTaskType.TRANSCRIBE:
+            return transcription_outputs(trans)
+        sub = TaskFactory.create_subtitle_task(trans.output_path, file_path, need_next_task=True)
+        paths = subtitle_outputs(sub) + transcription_outputs(trans)
+        if kind == BatchTaskType.FULL_PROCESS and cfg.need_video.value:
+            paths.insert(0, TaskFactory.create_synthesis_task(file_path, sub.output_path).output_path)
+        return paths
+
+    def _set_output_item(self, row, paths, completed=False):
+        item = QTableWidgetItem(paths[0] if paths else '尚未生成文件')
+        item.setToolTip('\n'.join(paths))
+        item.setData(Qt.UserRole, paths)
+        item.setData(Qt.UserRole + 1, completed)
+        self.task_table.setItem(row, 4, item)
+
+    def show_selected_locations(self):
+        row = self.task_table.currentRow()
+        if row < 0 or not self.task_table.item(row, 4):
+            self.locations.set_inputs([])
+            self.locations.set_outputs([], note=f"结果目录：{absolute_path(cfg.output_dir.value)}。选择队列项查看完整路径。")
+            return
+        self.locations.set_inputs([self.task_table.item(row, 0).toolTip()])
+        item = self.task_table.item(row, 4)
+        self.locations.set_outputs(item.data(Qt.UserRole) or [], completed=bool(item.data(Qt.UserRole + 1)))
+
+    def refresh_pending_locations(self, *args):
+        for row in range(self.task_table.rowCount()):
+            source = self.task_table.item(row, 0).toolTip()
+            if source not in self.batch_thread.current_tasks:
+                self._set_output_item(row, self.preview_outputs(source))
+        self.show_selected_locations()
+
+    def update_actual_outputs(self, source, paths):
+        for row in range(self.task_table.rowCount()):
+            if self.task_table.item(row, 0).toolTip() == source:
+                self._set_output_item(row, paths, completed=True)
+                break
+        self.show_selected_locations()
+
     def add_task_to_table(self, file_path):
+        file_path = absolute_path(file_path)
         row = self.task_table.rowCount()
         self.task_table.insertRow(row)
 
@@ -311,6 +374,11 @@ class BatchProcessInterface(QWidget):
         status.setForeground(Qt.gray)  # type: ignore  # 设置字体颜色为灰色
         status.setFont(studio_font())
         self.task_table.setItem(row, 2, status)
+        self.task_table.setItem(row, 3, QTableWidgetItem(file_path))
+        self._set_output_item(row, self.preview_outputs(file_path))
+        self.task_table.setCurrentCell(row, 0)
+        self.show_selected_locations()
+        self.update_controls()
 
     def show_context_menu(self, pos):
         row = self.task_table.rowAt(pos.y())
@@ -321,37 +389,38 @@ class BatchProcessInterface(QWidget):
         file_path = self.task_table.item(row, 0).toolTip()
         status = self.task_table.item(row, 2).text()
 
-        start_action = Action(FIF.PLAY, "开始")
+        start_action = Action(FIF.PLAY, "重试" if status == str(BatchTaskStatus.FAILED) else "开始")
         start_action.triggered.connect(lambda: self.start_task(file_path))
         menu.addAction(start_action)
 
-        cancel_action = Action(FIF.CLOSE, "取消")
+        cancel_action = Action(FIF.CLOSE, "取消排队")
         cancel_action.triggered.connect(lambda: self.cancel_task(file_path))
+        task = self.batch_thread.current_tasks.get(file_path)
+        active = bool(task and task.status in (BatchTaskStatus.RUNNING, BatchTaskStatus.WAITING))
+        cancel_action.setEnabled(bool(task and task.status == BatchTaskStatus.WAITING))
         menu.addAction(cancel_action)
+        remove_action = Action(FIF.DELETE, "移除")
+        remove_action.setEnabled(not active)
+        remove_action.triggered.connect(lambda: self.remove_task(file_path))
+        menu.addAction(remove_action)
 
         menu.addSeparator()
         open_folder_action = Action(FIF.FOLDER, "打开输出文件夹")
         open_folder_action.triggered.connect(lambda: self.open_output_folder(file_path))
         menu.addAction(open_folder_action)
 
-        if status != str(BatchTaskStatus.WAITING):
+        if status not in (str(BatchTaskStatus.WAITING), str(BatchTaskStatus.FAILED)):
             start_action.setEnabled(False)
 
         menu.exec_(self.task_table.viewport().mapToGlobal(pos))
 
     def open_output_folder(self, file_path: str):
-        # 根据任务类型和文件路径确定输出文件夹
-        task_type = BatchTaskType(self.task_type_combo.currentText())
-        file_dir = os.path.dirname(file_path)
-
-        if task_type == BatchTaskType.FULL_PROCESS:
-            # 对于全流程任务，输出在视频同目录下
-            output_dir = file_dir
-        else:
-            # 其他任务输出在文件同目录下
-            output_dir = file_dir
-
-        open_folder(output_dir)
+        for row in range(self.task_table.rowCount()):
+            if self.task_table.item(row, 0).toolTip() == file_path:
+                self.task_table.setCurrentCell(row, 0)
+                self.show_selected_locations()
+                self.locations.open_output()
+                return
 
     def update_task_progress(self, file_path: str, progress: int, status: str):
         for row in range(self.task_table.rowCount()):
@@ -371,6 +440,8 @@ class BatchProcessInterface(QWidget):
                 status_item.setToolTip(error)
                 break
 
+        self.update_controls()
+
     def on_task_completed(self, file_path: str):
         for row in range(self.task_table.rowCount()):
             if self.task_table.item(row, 0).toolTip() == file_path:
@@ -378,124 +449,96 @@ class BatchProcessInterface(QWidget):
                 self.task_table.item(row, 2).setForeground(QColor(colors()["success"]))
                 break
 
+        self.update_controls()
+
     @staticmethod
-    def _collect_output_conflicts(
-        file_paths: list[str], task_type: BatchTaskType
-    ) -> list[Path]:
+    def _collect_output_conflicts(file_paths, task_type):
         if task_type != BatchTaskType.FULL_PROCESS or not cfg.need_video.value:
             return []
-        conflicts: list[Path] = []
-        seen: set[str] = set()
-        for file_path in file_paths:
-            output_path = Path(TaskFactory.get_synthesis_output_path(file_path))
-            key = str(output_path).casefold()
-            if key in seen:
-                continue
-            seen.add(key)
-            if output_path.exists():
-                conflicts.append(output_path)
-        return conflicts
+        paths = dict.fromkeys(TaskFactory.get_synthesis_output_path(source) for source in file_paths)
+        return [Path(value) for value in paths if Path(value).exists()]
 
     def start_all_tasks(self):
-        # 检查是否有任务
-        if self.task_table.rowCount() == 0:
-            InfoBar.warning(
-                title="无任务",
-                content="请先添加需要处理的文件",
-                duration=INFOBAR_DURATION_WARNING,
-                position=InfoBarPosition.TOP,
-                parent=self,
-            )
-            return
-
-        # 检查是否有等待处理的任务
-        waiting_files = []
-        for row in range(self.task_table.rowCount()):
-            if self.task_table.item(row, 2).text() == str(BatchTaskStatus.WAITING):
-                waiting_files.append(self.task_table.item(row, 0).toolTip())
-
-        if not waiting_files:
-            InfoBar.warning(
-                title="无待处理任务",
-                content="所有任务已经在处理或已完成",
-                duration=INFOBAR_DURATION_WARNING,
-                position=InfoBarPosition.TOP,
-                parent=self,
-            )
-            return
-
+        waiting = [self.task_table.item(row, 0).toolTip() for row in range(self.task_table.rowCount()) if self.task_table.item(row, 2).text() == str(BatchTaskStatus.WAITING)]
         task_type = BatchTaskType(self.task_type_combo.currentText())
-        conflicts = self._collect_output_conflicts(waiting_files, task_type)
+        conflicts = self._collect_output_conflicts(waiting, task_type)
         if conflicts and not confirm_overwrite(self, conflicts):
             return
-        overwrite_existing = bool(conflicts)
+        for source in waiting:
+            self._enqueue_task(source, task_type, bool(conflicts))
 
-        # 显示开始处理的提示
-        InfoBar.success(
-            title=self.tr("开始处理"),
-            content=f"开始处理 {len(waiting_files)} 个任务",
-            duration=INFOBAR_DURATION_SUCCESS,
-            position=InfoBarPosition.TOP,
-            parent=self,
-        )
-        # 开始处理任务
-        for file_path in waiting_files:
-            batch_task = BatchTask(
-                file_path,
-                task_type,
-                overwrite_existing=overwrite_existing,
-            )
-            self.batch_thread.add_task(batch_task)
-
-    def start_task(self, file_path: str):
+    def start_task(self, file_path):
         task_type = BatchTaskType(self.task_type_combo.currentText())
         conflicts = self._collect_output_conflicts([file_path], task_type)
         if conflicts and not confirm_overwrite(self, conflicts):
             return
+        self._enqueue_task(file_path, task_type, bool(conflicts))
 
-        # 显示开始处理的提示
-        file_name = os.path.basename(file_path)
-        InfoBar.success(
-            title=self.tr("开始处理"),
-            content=f"开始处理文件：{file_name}",
-            duration=INFOBAR_DURATION_SUCCESS,
-            position=InfoBarPosition.TOP,
-            parent=self,
-        )
+    def _enqueue_task(self, file_path, task_type, overwrite_existing=False):
+        for row in range(self.task_table.rowCount()):
+            if self.task_table.item(row, 0).toolTip() != file_path:
+                continue
+            status = self.task_table.item(row, 2)
+            if status.text() not in (str(BatchTaskStatus.WAITING), str(BatchTaskStatus.FAILED)):
+                return
+            status.setText('排队中')
+            self.update_controls()
+            self.batch_thread.add_task(BatchTask(file_path, task_type, overwrite_existing=overwrite_existing))
+            return
 
-        # 创建并添加单个任务
-        batch_task = BatchTask(
-            file_path,
-            task_type,
-            overwrite_existing=bool(conflicts),
-        )
-        self.batch_thread.add_task(batch_task)
+    def remove_task(self, file_path):
+        for row in range(self.task_table.rowCount()):
+            if self.task_table.item(row, 0).toolTip() == file_path:
+                self.task_table.removeRow(row)
+                break
+        self.show_selected_locations()
+        self.update_controls()
 
     def cancel_task(self, file_path: str):
-        self.batch_thread.stop_task(file_path)
+        if not self.batch_thread.stop_task(file_path):
+            return
         # 从表格中移除任务
         for row in range(self.task_table.rowCount()):
             if self.task_table.item(row, 0).toolTip() == file_path:
                 self.task_table.removeRow(row)
                 break
 
-    def clear_tasks(self):
-        self.batch_thread.stop_all()
-        self.task_table.setRowCount(0)
+        self.show_selected_locations()
+        self.update_controls()
 
-    def on_task_type_changed(self, task_type: str):
-        # 显示任务类型说明
-        description = self.task_type_descriptions.get(task_type, "")
-        if description:
-            InfoBar.info(
-                title=task_type,
-                content=description,
-                duration=INFOBAR_DURATION_INFO,
-                position=InfoBarPosition.BOTTOM,
-                parent=self,
-            )
-        # 清空当前任务列表
-        self.clear_tasks()
+    def clear_tasks(self):
+        if self._has_active_tasks():
+            return
+        self.batch_thread.current_tasks.clear()
+        self.task_table.setRowCount(0)
+        self.show_selected_locations()
+        self.update_controls()
+
+    def _has_active_tasks(self):
+        return any(task.status in (BatchTaskStatus.RUNNING, BatchTaskStatus.WAITING) for task in self.batch_thread.current_tasks.values()) or any(self.task_table.item(row, 2).text() in ('排队中', str(BatchTaskStatus.RUNNING)) for row in range(self.task_table.rowCount()))
+
+    def update_controls(self):
+        active = self._has_active_tasks()
+        waiting = sum(self.task_table.item(row, 2).text() == str(BatchTaskStatus.WAITING) for row in range(self.task_table.rowCount()))
+        self.task_type_combo.setEnabled(not active)
+        self.clear_btn.setEnabled(self.task_table.rowCount() > 0 and not active)
+        self.start_all_btn.setEnabled(waiting > 0)
+        self.start_all_btn.setText('开始处理' + (f' ({waiting})' if waiting else ''))
+        self.task_type_combo.setToolTip(self.task_type_descriptions.get(self.task_type_combo.currentText(), ''))
+        self.empty_state.setVisible(self.task_table.rowCount() == 0)
+
+    def on_task_type_changed(self, task_type):
+        waiting = [self.task_table.item(row, 0).toolTip() for row in range(self.task_table.rowCount()) if self.task_table.item(row, 2).text() == str(BatchTaskStatus.WAITING)]
+        compatible = len(self.filter_files(waiting, BatchTaskType(task_type))) == len(waiting)
+        if self._has_active_tasks() or not compatible:
+            self.task_type_combo.blockSignals(True)
+            self.task_type_combo.setCurrentText(self._task_type)
+            self.task_type_combo.blockSignals(False)
+            InfoBar.warning('无法切换类型', '请先完成当前任务或移除不兼容的文件。', parent=self, duration=3500)
+            return
+        self._task_type = task_type
+        self.refresh_pending_locations()
+        self.update_controls()
 
     def closeEvent(self, event):
         self.batch_thread.stop_all()
