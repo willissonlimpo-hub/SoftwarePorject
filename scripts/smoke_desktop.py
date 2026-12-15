@@ -138,7 +138,7 @@ def main() -> int:
         _create_sample_video(ffmpeg, video)
 
         _run([str(exe), "--version"], env=env)
-        _run([str(exe), "style", "--config", str(config)], env=env)
+        _run([str(exe), "style"], env=env)
         _run([str(exe), "doctor", "--json", "--config", str(config)], env=env)
         _run([
             str(exe),
