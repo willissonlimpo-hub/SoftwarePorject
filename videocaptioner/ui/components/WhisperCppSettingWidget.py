@@ -298,7 +298,6 @@ class WhisperCppDownloadDialog(MessageBoxBase):
 
         # 设置表格样式
         table.setBorderVisible(True)
-        table.setBorderRadius(8)
         table.setItemDelegate(TableItemDelegate(table))
 
         # 设置列宽

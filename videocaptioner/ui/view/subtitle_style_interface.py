@@ -32,7 +32,7 @@ from videocaptioner.core.subtitle.styles import RoundedBgStyle
 from videocaptioner.core.utils.platform_utils import open_folder
 from videocaptioner.ui.common.config import cfg
 from videocaptioner.ui.common.signal_bus import signalBus
-from videocaptioner.ui.common.studio_theme import polish_dialog
+from videocaptioner.ui.common.studio_theme import GUI_RADIUS, polish_dialog
 from videocaptioner.ui.components.file_location_panel import FileLocationPanel
 from videocaptioner.ui.components.MySettingCard import (
     ColorSettingCard,
@@ -1023,7 +1023,9 @@ class SubtitleStyleInterface(QWidget):
         self.previewImage.scaledToWidth(width)
         if self.previewImage.height() > height:
             self.previewImage.scaledToHeight(height)
-        self.previewImage.setBorderRadius(8, 8, 8, 8)
+        self.previewImage.setBorderRadius(
+            GUI_RADIUS, GUI_RADIUS, GUI_RADIUS, GUI_RADIUS
+        )
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

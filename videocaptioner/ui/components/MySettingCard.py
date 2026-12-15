@@ -10,6 +10,8 @@ from qfluentwidgets.common.icon import FluentIconBase, drawIcon
 from qfluentwidgets.common.style_sheet import FluentStyleSheet
 from qfluentwidgets.components.widgets.icon_widget import IconWidget
 
+from videocaptioner.ui.common.studio_theme import GUI_RADIUS
+
 
 class SettingIconWidget(IconWidget):
     def paintEvent(self, e):
@@ -105,7 +107,9 @@ class SettingCard(QFrame):
             painter.setBrush(QColor(255, 255, 255, 170))
             painter.setPen(QColor(0, 0, 0, 19))
 
-        painter.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 6, 6)
+        rect = self.rect().adjusted(1, 1, -1, -1)
+        radius = min(GUI_RADIUS, rect.width() / 2, rect.height() / 2)
+        painter.drawRoundedRect(rect, radius, radius)
 
 
 class DoubleSpinBoxSettingCard(SettingCard):
@@ -344,4 +348,6 @@ class ColorPickerButton(QToolButton):
             color.setAlpha(255)
 
         painter.setBrush(color)
-        painter.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 5, 5)
+        rect = self.rect().adjusted(1, 1, -1, -1)
+        radius = min(GUI_RADIUS, rect.width() / 2, rect.height() / 2)
+        painter.drawRoundedRect(rect, radius, radius)

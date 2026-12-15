@@ -83,7 +83,7 @@ class MainWindow(FramelessMainWindow):
         layout.setContentsMargins(16, 48, 16, 16)
         layout.setSpacing(12)
 
-        self.sidebar = GlassPanel(root, radius=28)
+        self.sidebar = GlassPanel(root)
         self.sidebar.setObjectName("studioSidebar")
         self.sidebar.setFixedWidth(160)
         self.sidebar_layout = QVBoxLayout(self.sidebar)

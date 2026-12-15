@@ -20,6 +20,7 @@ from PyQt5.QtGui import (
     QColor,
     QFont,
     QFontDatabase,
+    QFontMetrics,
     QIcon,
     QImage,
     QLinearGradient,
@@ -38,6 +39,9 @@ from PyQt5.QtWidgets import (
     QLabel,
     QPushButton,
     QSizePolicy,
+    QStyle,
+    QStyleOptionToolButton,
+    QStylePainter,
     QTextEdit,
     QToolButton,
     QWidget,
@@ -155,6 +159,10 @@ LIGHT = _palette(SLATE, INDIGO)
 DARK = _palette(SLATE_DARK, INDIGO_DARK, True)
 FONT_FAMILIES = ["Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans SC"]
 FONT_CSS = "'Noto Sans SC'"
+GUI_RADIUS = 12
+WORKFLOW_TAB_ICON_SIZE = 28
+WORKFLOW_TAB_TEXT_SIZE = 18
+WORKFLOW_TAB_CONTENT_GAP = 6
 
 
 def initialize_fonts():
@@ -220,10 +228,11 @@ def glass_tint():
     return QColor(24, 25, 27, 140) if isDarkTheme() else QColor(255, 255, 255, 84)
 
 
-def paint_glass(widget, painter, radius=20, bounds=None, tint=None, draw_edge=True):
+def paint_glass(widget, painter, radius=GUI_RADIUS, bounds=None, tint=None, draw_edge=True):
     """Sample the cached, blurred wallpaper without blurring panel contents."""
     painter.setRenderHint(QPainter.Antialiasing)
     rect = bounds or QRectF(widget.rect()).adjusted(1, 1, -1, -1)
+    radius = min(float(radius), rect.width() / 2, rect.height() / 2)
     path = QPainterPath()
     path.addRoundedRect(rect, radius, radius)
     backdrop = _backdrop(widget)
@@ -339,9 +348,9 @@ def _line_icon(icon, size, color):
 
 
 class GlassPanel(QWidget):
-    def __init__(self, parent=None, radius=28):
+    def __init__(self, parent=None, radius=GUI_RADIUS):
         super().__init__(parent)
-        self.radius = radius
+        self.radius = min(float(radius), GUI_RADIUS)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -368,7 +377,7 @@ class GlassSurfaceFilter(QObject):
                 rect = QRectF(group.rect()).adjusted(1, 1, -1, -1)
                 rect.setTop(36)
                 clip = QPainterPath()
-                clip.addRoundedRect(rect, 24, 24)
+                clip.addRoundedRect(rect, GUI_RADIUS, GUI_RADIUS)
                 clip.translate(-obj.x(), -obj.y())
                 painter.setClipPath(clip)
                 backdrop = _backdrop(obj)
@@ -385,7 +394,7 @@ class GlassSurfaceFilter(QObject):
                 rect = QRectF(obj.rect()).adjusted(1, 1, -1, -1)
                 if isinstance(obj, SettingCardGroup):
                     rect.setTop(36)
-                paint_glass(obj, painter, obj.property("glassRadius") or 24, rect)
+                paint_glass(obj, painter, obj.property("glassRadius") or GUI_RADIUS, rect)
             return True
         return super().eventFilter(obj, event)
 
@@ -449,7 +458,7 @@ def paint_control_surface(widget, painter, *, primary=False, selected=False, pre
     hover = float(widget.property("studioHover") or 0) if enabled else 0
     primary = primary and enabled
     selected = selected and enabled
-    radius = 14 if widget.property("studioNav") else 11
+    radius = min(GUI_RADIUS, widget.width() / 2, widget.height() / 2)
     painter.setRenderHint(QPainter.Antialiasing)
     painter.save()
     if not enabled:
@@ -523,15 +532,15 @@ def shell_styles():
         QLabel[role='section'], QLabel[role='field'], QLabel[role='cardTitle'],
         QLabel[role='statusValue'] {{ font-size: 14px; font-weight: 500; }}
         QToolButton[studioNav='true'] {{ background: transparent; border: 1px solid transparent;
-            border-radius: 14px; padding: 0 12px; text-align: left; }}
+            border-radius: {GUI_RADIUS}px; padding: 0 12px; text-align: left; }}
         QToolButton[studioNav='true']:hover {{ background: transparent; }}
         QToolButton[studioNav='true']:checked {{ background: transparent; border-color: transparent; color: {c["accentText"]}; font-weight: 500; }}
         QToolButton[studioNav='true']:pressed {{ background: transparent; }}
         QToolButton[studioNav='true']:focus {{ border-color: {c["accent"]}; }}
-        QWidget#dropTarget {{ background: {c["glass"]}; border: 1px dashed {c["border"]}; border-radius: 12px; }}
+        QWidget#dropTarget {{ background: {c["glass"]}; border: 1px dashed {c["border"]}; border-radius: {GUI_RADIUS}px; }}
         QLabel#dropIcon {{ background: transparent; border: none; }}
         QWidget#workflowTabs QToolButton {{ background: transparent; border: 1px solid transparent;
-            border-radius: 12px; color: {c["muted"]}; font-size: 14px; padding: 0 16px; }}
+            border-radius: {GUI_RADIUS}px; color: {c["muted"]}; font-size: 14px; padding: 0 16px; }}
         QWidget#workflowTabs QToolButton:hover {{ color: {c["text"]}; background: transparent; }}
         QWidget#workflowTabs QToolButton:checked {{ background: transparent; color: {c["accentText"]};
             border: 1px solid transparent; font-weight: 500; }}
@@ -539,7 +548,7 @@ def shell_styles():
         QScrollArea {{ background: transparent; border: none; }}
         QScrollArea > QWidget > QWidget {{ background: transparent; }}
         QToolTip {{ font-family: {FONT_CSS}; font-size: 12px; color: {c["text"]}; background: {c["bg"]};
-            border: 1px solid {c["border"]}; border-radius: 8px; padding: 8px; }}
+            border: 1px solid {c["border"]}; border-radius: {GUI_RADIUS}px; padding: 8px; }}
         QMenu {{ font-family: {FONT_CSS}; font-size: 14px; }}
     """
 
@@ -553,7 +562,7 @@ def control_styles(c):
         TransparentDropDownPushButton, PillPushButton, LineEdit, SearchLineEdit,
         TableView, TableWidget, TextEdit, PlainTextEdit, SpinBox, DoubleSpinBox {{
             font-family: {FONT_CSS}; font-size: 14px; color: {c["text"]}; }}
-        QPushButton, PushButton, PrimaryPushButton, DropDownPushButton, ComboBox {{ border-radius: 12px; min-height: 28px; }}
+        QPushButton, PushButton, PrimaryPushButton, DropDownPushButton, ComboBox {{ border-radius: {GUI_RADIUS}px; min-height: 28px; }}
         QPushButton, PushButton, DropDownPushButton, ComboBox {{ background: {c["field"]}; border: 1px solid {c["controlBorder"]};
             color: {c["text"]}; padding: 5px 16px; }}
         ComboBox {{ padding: 5px 36px 5px 16px; }}
@@ -566,30 +575,30 @@ def control_styles(c):
         PrimaryPushButton:pressed {{ background: {primary}; border-color: {c["accent"]}; }}
         PrimaryPushButton:disabled {{ background: {c["subtle"]}; border-color: {c["border"]}; color: {c["muted"]}; }}
         PushButton:focus, PrimaryPushButton:focus, ComboBox:focus {{ border-color: {c["accent"]}; }}
-        QPushButton[controlSize='tool'] {{ min-height: 24px; padding: 5px 12px; border-radius: 11px; }}
-        QPushButton[controlSize='compact'] {{ min-height: 22px; padding: 5px 10px; border-radius: 10px; }}
+        QPushButton[controlSize='tool'] {{ min-height: 24px; padding: 5px 12px; border-radius: {GUI_RADIUS}px; }}
+        QPushButton[controlSize='compact'] {{ min-height: 22px; padding: 5px 10px; border-radius: {GUI_RADIUS}px; }}
         QPushButton[controlSize='primary'] {{ min-height: 30px; padding: 5px 20px; }}
         QPushButton[controlSize='tool'][hasIcon='true'],
         QPushButton[controlSize='compact'][hasIcon='true'] {{ padding-left: 36px; padding-right: 12px; }}
         QPushButton[controlSize='primary'][hasIcon='true'] {{ padding-left: 40px; padding-right: 16px; }}
         TransparentDropDownPushButton[controlSize='tool'][hasIcon='true'] {{ padding-left: 36px; padding-right: 32px; }}
         LineEdit, SearchLineEdit {{ background: {c["field"]}; color: {c["text"]};
-            border: 1px solid {c["border"]}; border-radius: 12px; padding: 0 12px; min-height: 38px; }}
+            border: 1px solid {c["border"]}; border-radius: {GUI_RADIUS}px; padding: 0 12px; min-height: 38px; }}
         LineEdit:hover, SearchLineEdit:hover {{ border-color: {c["borderHover"]}; }}
         LineEdit:focus, SearchLineEdit:focus {{ border: 1px solid {c["focus"]}; background: {c["field"]}; }}
         TableView, TableWidget {{ background: {c["glass"]}; alternate-background-color: {c["subtle"]};
-            color: {c["text"]}; border: 1px solid {c["border"]}; border-radius: 16px; gridline-color: {c["border"]}; }}
+            color: {c["text"]}; border: 1px solid {c["border"]}; border-radius: {GUI_RADIUS}px; gridline-color: {c["border"]}; }}
         QHeaderView {{ background: transparent; }}
         QHeaderView::section {{ background: {c["subtle"]}; color: {c["muted"]};
             border: none; border-bottom: 1px solid {c["border"]}; padding: 12px 8px; font-size: 12px; font-weight: 500; }}
         QTableView::item {{ padding: 8px 12px; border-bottom: 1px solid {c["border"]}; }}
         QTableView::item:selected {{ color: {c["text"]}; background: {c["tint"]}; }}
         QTableView::item:hover {{ background: {c["hover"]}; }}
-        TransparentDropDownPushButton {{ background: transparent; border: 1px solid transparent; border-radius: 16px; padding: 0 12px; }}
+        TransparentDropDownPushButton {{ background: transparent; border: 1px solid transparent; border-radius: {GUI_RADIUS}px; padding: 0 12px; }}
         TransparentDropDownPushButton:hover {{ background: {c["subtle"]}; }}
         TransparentDropDownPushButton:pressed {{ background: {c["tint"]}; }}
-        QAbstractSpinBox {{ background: {c["glass"]}; border: 1px solid {c["border"]}; border-radius: 12px; padding: 4px 8px; min-height: 30px; }}
-        QTextEdit, TextEdit, PlainTextEdit {{ background: {c["glass"]}; border: 1px solid {c["border"]}; border-radius: 12px; }}
+        QAbstractSpinBox {{ background: {c["glass"]}; border: 1px solid {c["border"]}; border-radius: {GUI_RADIUS}px; padding: 4px 8px; min-height: 30px; }}
+        QTextEdit, TextEdit, PlainTextEdit {{ background: {c["glass"]}; border: 1px solid {c["border"]}; border-radius: {GUI_RADIUS}px; }}
     """
 
 
@@ -673,10 +682,12 @@ def polish_controls(root):
             or widget.property("panel")
             or widget.objectName() in panel_names
         ):
-            widget.setProperty("glassRadius", 20 if isinstance(widget, CardWidget) else 22)
+            widget.setProperty("glassRadius", GUI_RADIUS)
             widget.installEventFilter(root._glass_filter)
         if isinstance(widget, CardWidget):
-            widget.setBorderRadius(20)
+            widget.setBorderRadius(GUI_RADIUS)
+        if isinstance(widget, (TableView, TableWidget)):
+            widget.setBorderRadius(GUI_RADIUS)
     for widget in root.findChildren(QLabel):
         role = widget.property("role")
         size = 20 if role in ("brand", "pageTitle") else 12 if role in ("caption", "muted") else 14
@@ -776,11 +787,71 @@ class StudioPopupFilter(QObject):
         return super().eventFilter(obj, event)
 
 
+class WorkflowTabButton(QToolButton):
+    """Workflow tab whose icon and label share one centered content box."""
+
+    def paintEvent(self, event):
+        option = QStyleOptionToolButton()
+        self.initStyleOption(option)
+        option.text = ""
+        option.icon = QIcon()
+        painter = QStylePainter(self)
+        painter.drawComplexControl(QStyle.CC_ToolButton, option)
+
+        text = self.text()
+        icon = self.icon()
+        if not text and icon.isNull():
+            return
+
+        painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        contents_width = 0
+        icon_width = self.iconSize().width() if not icon.isNull() else 0
+        icon_height = self.iconSize().height() if not icon.isNull() else 0
+        gap = WORKFLOW_TAB_CONTENT_GAP if not icon.isNull() and text else 0
+        font = studio_font(WORKFLOW_TAB_TEXT_SIZE)
+        text_width = QFontMetrics(font).horizontalAdvance(text) if text else 0
+        contents_width = icon_width + gap + text_width
+        left = (self.width() - contents_width) / 2
+
+        if not icon.isNull():
+            icon_rect = QRectF(
+                left,
+                (self.height() - icon_height) / 2,
+                icon_width,
+                icon_height,
+            )
+            icon.paint(
+                painter,
+                icon_rect.toRect(),
+                Qt.AlignCenter,
+                QIcon.Normal if self.isEnabled() else QIcon.Disabled,
+            )
+
+        if text:
+            if not self.isEnabled():
+                color = QColor(colors()["muted"])
+            elif self.isChecked():
+                color = QColor(colors()["accentText"])
+            elif self.underMouse():
+                color = QColor(colors()["text"])
+            else:
+                color = QColor(colors()["muted"])
+            painter.setPen(color)
+            painter.setFont(font)
+            text_rect = QRectF(
+                left + icon_width + gap,
+                0,
+                text_width + 1,
+                self.height(),
+            )
+            painter.drawText(text_rect, Qt.AlignVCenter | Qt.AlignLeft, text)
+
+
 class WorkflowTabs(GlassPanel):
     """Icon tabs with one animated selection surface shared across the row."""
 
     def __init__(self, parent=None, shortcuts=True):
-        super().__init__(parent, radius=17)
+        super().__init__(parent)
         self.setObjectName("workflowTabs")
         self.shortcuts = shortcuts
         self.items = {}
@@ -799,7 +870,7 @@ class WorkflowTabs(GlassPanel):
         self.setFixedHeight(54)
 
     def addItem(self, routeKey, text, onClick):
-        button = QToolButton(self)
+        button = WorkflowTabButton(self)
         button.setProperty("workflowTab", True)
         button.setText(text)
         icons = {
@@ -813,13 +884,21 @@ class WorkflowTabs(GlassPanel):
         }
         if routeKey in icons:
             button._studio_icon = icons[routeKey]
-            button.setIcon(studio_icon(button._studio_icon, size=20))
+            button.setIcon(
+                studio_icon(button._studio_icon, size=WORKFLOW_TAB_ICON_SIZE)
+            )
             button.toggled.connect(
                 lambda checked, item=button: item.setIcon(
-                    studio_icon(item._studio_icon, size=20, selected=checked)
+                    studio_icon(
+                        item._studio_icon,
+                        size=WORKFLOW_TAB_ICON_SIZE,
+                        selected=checked,
+                    )
                 )
             )
-            button.setIconSize(QSize(20, 20))
+            button.setIconSize(
+                QSize(WORKFLOW_TAB_ICON_SIZE, WORKFLOW_TAB_ICON_SIZE)
+            )
             button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         button.setAccessibleName(text)
         button.setToolTip(f"{text}  Ctrl+{len(self.items) + 1}" if self.shortcuts else text)
@@ -895,7 +974,7 @@ class WorkflowTabs(GlassPanel):
         edge = QColor(colors()["accent"])
         edge.setAlpha(62 if isDarkTheme() else 38)
         painter.setPen(QPen(edge, 1))
-        painter.drawRoundedRect(rect, 12, 12)
+        painter.drawRoundedRect(rect, GUI_RADIUS, GUI_RADIUS)
 
 
 class EmptyTableState(QLabel):

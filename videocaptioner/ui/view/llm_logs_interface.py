@@ -211,7 +211,6 @@ class LLMLogsInterface(QWidget):
         self.table.setSelectionBehavior(self.table.SelectRows)
         self.table.setSelectionMode(self.table.SingleSelection)
         self.table.setBorderVisible(True)
-        self.table.setBorderRadius(12)
         self.table.setToolTip("双击查看用量、请求与错误详情")
         self.empty_state = EmptyTableState(self.table, "暂无运行记录", "执行转录、字幕处理或导出后自动记录")
         self.main_layout.addWidget(self.table, 1)

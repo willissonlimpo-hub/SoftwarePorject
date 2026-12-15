@@ -449,7 +449,6 @@ class TranscriptionInterface(QWidget):
         signalBus.transcription_model_changed.connect(self.on_transcription_model_changed)
 
     def _setup_style(self):
-        self.video_info_card.setBorderRadius(16)
         self.command_container.setAttribute(Qt.WA_StyledBackground)
 
     def _show_output_settings(self):

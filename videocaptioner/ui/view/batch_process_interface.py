@@ -128,7 +128,6 @@ class BatchProcessInterface(QWidget):
 
         # 设置表格边框
         self.task_table.setBorderVisible(True)
-        self.task_table.setBorderRadius(12)
         self.empty_state = EmptyTableState(self.task_table, "处理队列为空", "添加多个文件，或将文件拖入这里开始批量处理")
 
         # 设置表格不可编辑

@@ -243,7 +243,7 @@ class SubtitleInterface(QWidget):
         self.target_language_button.setEnabled(cfg.need_translate.value)
 
     def _setup_top_layout(self):
-        self.top_container = GlassPanel(self, radius=20)
+        self.top_container = GlassPanel(self)
         container = QVBoxLayout(self.top_container)
         container.setContentsMargins(20, 16, 20, 16)
         container.setSpacing(16)
@@ -315,7 +315,6 @@ class SubtitleInterface(QWidget):
 
         # 表格基础设置
         self.subtitle_table.setBorderVisible(True)
-        self.subtitle_table.setBorderRadius(12)
         self.subtitle_table.setWordWrap(True)
         self.subtitle_table.setAlternatingRowColors(True)
 

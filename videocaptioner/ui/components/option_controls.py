@@ -6,6 +6,7 @@ from qfluentwidgets import CheckBox, ComboBox
 
 from videocaptioner.ui.common.config import cfg
 from videocaptioner.ui.common.studio_theme import (
+    GUI_RADIUS,
     animate_control_hover,
     colors,
     label,
@@ -90,13 +91,14 @@ class ConfigCheckBox(CheckBox):
         if not self.isEnabled():
             painter.setOpacity(.45)
         box = QRectF(14, (self.height() - 18) / 2, 18, 18)
+        box_radius = min(GUI_RADIUS, box.width() / 2, box.height() / 2)
         if self.isChecked():
             gradient = QLinearGradient(box.topLeft(), box.bottomRight())
             gradient.setColorAt(0, QColor("#526fe5"))
             gradient.setColorAt(1, QColor("#7660d0"))
             painter.setPen(Qt.NoPen)
             painter.setBrush(gradient)
-            painter.drawRoundedRect(box, 5, 5)
+            painter.drawRoundedRect(box, box_radius, box_radius)
             check = QPainterPath()
             check.moveTo(box.left() + 4, box.top() + 9)
             check.lineTo(box.left() + 7.5, box.top() + 12.5)
@@ -106,7 +108,7 @@ class ConfigCheckBox(CheckBox):
         else:
             painter.setPen(QPen(QColor(colors()["muted"]), 1))
             painter.setBrush(Qt.NoBrush)
-            painter.drawRoundedRect(box, 5, 5)
+            painter.drawRoundedRect(box, box_radius, box_radius)
         painter.setFont(self.font())
         painter.setPen(QColor(colors()["text"]))
         painter.drawText(self.rect().adjusted(42, 0, -12, 0), Qt.AlignVCenter | Qt.AlignLeft, self.text())

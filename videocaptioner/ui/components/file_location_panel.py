@@ -12,7 +12,7 @@ from videocaptioner.ui.common.studio_theme import GlassPanel, label
 
 class FileLocationPanel(GlassPanel):
     def __init__(self, parent=None):
-        super().__init__(parent, radius=16)
+        super().__init__(parent)
         self.inputs = []
         self.outputs = []
         self._completed = False

@@ -99,7 +99,7 @@ class TaskCreationInterface(QWidget):
         self.main_layout.addStretch(1)
 
     def setup_search_layout(self):
-        self.upload_card = GlassPanel(self.content, radius=20)
+        self.upload_card = GlassPanel(self.content)
         card_layout = QVBoxLayout(self.upload_card)
         card_layout.setContentsMargins(20, 20, 20, 20)
         card_layout.setSpacing(16)
@@ -131,7 +131,7 @@ class TaskCreationInterface(QWidget):
         source_row.addWidget(self.browse_button)
         card_layout.addLayout(source_row)
         self.main_layout.addWidget(self.upload_card, 1)
-        self.options_card = GlassPanel(self.content, radius=20)
+        self.options_card = GlassPanel(self.content)
         options = QVBoxLayout(self.options_card)
         options.setContentsMargins(20, 16, 20, 16)
         options.setSpacing(16)
