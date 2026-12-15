@@ -2,6 +2,7 @@ import logging
 import os
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 try:
@@ -22,13 +23,48 @@ _PACKAGE_RESOURCE_PATH = _PACKAGE_DIR / "resources"
 # Development mode: resource/ exists next to the package
 _IS_DEV = (_PROJECT_ROOT / "resource").is_dir() and not _IS_FROZEN
 
+
+def _first_writable_directory(candidates):
+    """Return the first directory that can actually be created and written."""
+    for candidate in candidates:
+        path = Path(candidate)
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+            probe = path / ".write-test"
+            probe.write_text("", encoding="utf-8")
+            probe.unlink()
+            return path
+        except OSError:
+            continue
+    raise RuntimeError("No writable application data directory is available.")
+
+
 if _IS_FROZEN:
     from platformdirs import user_data_path
 
     ROOT_PATH = Path(sys.executable).resolve().parent
     RESOURCE_PATH = Path(getattr(sys, "_MEIPASS")) / "resource"
-    APPDATA_PATH = user_data_path(APP_NAME)
-    WORK_PATH = Path.home() / APP_NAME
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    local_low_path = (
+        Path(local_app_data).parent / "LocalLow" / APP_NAME
+        if local_app_data
+        else Path.home() / "AppData" / "LocalLow" / APP_NAME
+    )
+    APPDATA_PATH = _first_writable_directory(
+        (
+            user_data_path(APP_NAME),
+            local_low_path,
+            ROOT_PATH / "AppData",
+            Path(tempfile.gettempdir()) / APP_NAME,
+        )
+    )
+    WORK_PATH = _first_writable_directory(
+        (
+            Path.home() / APP_NAME,
+            APPDATA_PATH / "work",
+            Path(tempfile.gettempdir()) / APP_NAME / "work",
+        )
+    )
 elif _IS_DEV:
     ROOT_PATH = _PROJECT_ROOT
     RESOURCE_PATH = ROOT_PATH / "resource"

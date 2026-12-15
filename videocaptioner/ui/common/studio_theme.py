@@ -24,7 +24,6 @@ from PyQt5.QtGui import (
     QImage,
     QLinearGradient,
     QPainter,
-    QPainterPath,
     QPalette,
     QPen,
     QPixmap,
@@ -322,24 +321,23 @@ class GlassSurfaceFilter(QObject):
                 clip.translate(-obj.x(), -obj.y())
                 painter.setClipPath(clip)
                 paint_glass(obj, painter, 0, draw_edge=False)
+            elif isinstance(obj, (TableView, TableWidget)):
+                # Tables own a single rounded glass surface. Their viewport and
+                # header sections stay transparent so no square cell background
+                # can extend outside this curve.
+                paint_glass(obj, painter, 24)
+                painter.end()
+                return False
             elif obj.property("glassRow"):
-                group = obj.parentWidget()
-                rect = QRectF(group.rect()).adjusted(1, 1, -1, -1)
-                rect.setTop(36)
-                clip = QPainterPath()
-                clip.addRoundedRect(rect, 24, 24)
-                clip.translate(-obj.x(), -obj.y())
-                painter.setClipPath(clip)
-                backdrop = _backdrop(obj)
-                if backdrop is not None:
-                    offset = backdrop.mapFromGlobal(obj.mapToGlobal(QPoint()))
-                    painter.drawImage(QPointF(-offset.x(), -offset.y()), backdrop.material_image())
-                    painter.fillRect(
-                        obj.rect(),
-                        glass_tint(),
-                    )
-                painter.setPen(QPen(material_color(colors()["border"]), 0.6))
-                painter.drawLine(20, obj.height() - 1, obj.width() - 20, obj.height() - 1)
+                # The parent SettingCardGroup owns the single rounded glass face.
+                # Repainting the background here created square, clipped patches
+                # and visible seams between adjacent rows.
+                painter.setRenderHint(QPainter.Antialiasing)
+                pen = QPen(material_color(colors()["border"]), 0.7)
+                pen.setCapStyle(Qt.RoundCap)
+                painter.setPen(pen)
+                y = obj.height() - 1.0
+                painter.drawLine(QPointF(20, y), QPointF(max(20.0, obj.width() - 20), y))
             else:
                 rect = QRectF(obj.rect()).adjusted(1, 1, -1, -1)
                 if isinstance(obj, SettingCardGroup):
@@ -642,11 +640,13 @@ def control_styles(c):
             border: 1px solid {c["border"]}; border-radius: 20px; padding: 0 12px; min-height: 32px; }}
         LineEdit:hover, SearchLineEdit:hover {{ border-color: {c["borderHover"]}; }}
         LineEdit:focus, SearchLineEdit:focus {{ border: 1px solid {c["focus"]}; background: {c["field"]}; }}
-        TableView, TableWidget {{ background: {c["glass"]}; alternate-background-color: {c["subtle"]};
-            color: {c["text"]}; border: 1px solid {c["border"]}; border-radius: 16px; gridline-color: {c["border"]}; }}
-        QHeaderView {{ background: transparent; }}
-        QHeaderView::section {{ background: {c["subtle"]}; color: {c["muted"]};
+        TableView, TableWidget {{ background: transparent; alternate-background-color: transparent;
+            color: {c["text"]}; border: none; border-radius: 16px; gridline-color: {c["border"]}; }}
+        QHeaderView {{ background: transparent; border: none; }}
+        QHeaderView::section {{ background: transparent; color: {c["muted"]};
             border: none; border-bottom: 1px solid {c["border"]}; padding: 12px 8px; font-size: 12px; font-weight: 400; }}
+        QTableView QTableCornerButton::section, QTableWidget QTableCornerButton::section {{
+            background: transparent; border: none; }}
         QTableView::item {{ padding: 8px 12px; border-bottom: 1px solid {c["border"]}; }}
         QTableView::item:selected {{ color: {c["text"]}; background: {c["tint"]}; }}
         QTableView::item:hover {{ background: {c["hover"]}; }}
@@ -723,6 +723,12 @@ def polish_controls(root):
             widget.installEventFilter(root._glass_input_filter)
             widget.setProperty("atriumInput", True)
         if isinstance(widget, SettingCardGroup):
+            # The event filter below paints only the continuous rounded path.
+            # Disable Qt's automatic rectangular background fill so repaints
+            # can never leak the group's bounding box outside that path.
+            widget.setAutoFillBackground(False)
+            widget.setAttribute(Qt.WA_NoSystemBackground, True)
+            widget.setAttribute(Qt.WA_OpaquePaintEvent, False)
             widget.titleLabel.setProperty("role", "section")
             widget.titleLabel.setFont(studio_font(14))
             widget.cardLayout.setSpacing(0)
@@ -748,6 +754,10 @@ def polish_controls(root):
                 ):
                     widget.setFixedHeight(60)
             widget.setProperty("glassRow", isinstance(widget.parentWidget(), SettingCardGroup))
+            if widget.property("glassRow"):
+                widget.setAutoFillBackground(False)
+                widget.setAttribute(Qt.WA_NoSystemBackground, True)
+                widget.setAttribute(Qt.WA_OpaquePaintEvent, False)
             transparent_card = "SettingCard { background: transparent; border: none; }"
             setCustomStyleSheet(widget, transparent_card, transparent_card)
             widget.installEventFilter(root._glass_filter)
@@ -761,7 +771,18 @@ def polish_controls(root):
         if isinstance(widget, CardWidget):
             widget.setBorderRadius(24)
         if isinstance(widget, (TableView, TableWidget)):
-            widget.setBorderRadius(24)
+            widget.setProperty("glassRadius", 24)
+            widget.setCornerButtonEnabled(False)
+            widget.setAutoFillBackground(False)
+            widget.setAttribute(Qt.WA_NoSystemBackground, True)
+            widget.installEventFilter(root._glass_filter)
+            for surface in (
+                widget.viewport(),
+                widget.horizontalHeader(),
+                widget.verticalHeader(),
+            ):
+                surface.setAutoFillBackground(False)
+                surface.setAttribute(Qt.WA_NoSystemBackground, True)
     for widget in root.findChildren(QLabel):
         role = widget.property("role")
         size = 20 if role in ("brand", "pageTitle") else 12 if role in ("caption", "muted") else 14
