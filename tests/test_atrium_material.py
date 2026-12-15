@@ -3,7 +3,7 @@
 import pytest
 from PyQt5.QtCore import QPoint, QRectF, Qt
 from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QApplication, QLabel, QTextEdit
+from PyQt5.QtWidgets import QApplication, QLabel, QTextEdit, QWidget
 from qfluentwidgets import Action, InfoBar, LineEdit, MessageBoxBase, RoundMenu, Theme, setTheme
 
 from videocaptioner.ui.common.atrium_material import (
@@ -243,3 +243,101 @@ def test_dark_backdrop_is_unchanged(qapp):
     # Dark wallpaper is byte-identical to the previous renderer.
     image = backdrop_image(360, 250, dark=True)
     assert hashlib.sha256(to_pillow(image).tobytes()).hexdigest() == '29ff66083cabc5f175673e0c0f1a78049ddb0f36b6ee0f4ef9f2aca299ab0476'
+
+
+def test_setting_rows_defer_glass_to_their_rounded_group(scene, monkeypatch):
+    from qfluentwidgets import FluentIcon as FIF
+    from qfluentwidgets import SettingCard, SettingCardGroup
+
+    group = SettingCardGroup("Group", scene)
+    first = SettingCard(FIF.SETTING, "First row", parent=group)
+    second = SettingCard(FIF.SETTING, "Second row", parent=group)
+    group.addSettingCards([first, second])
+    group.setGeometry(30, 40, 420, 220)
+    polish_controls(scene)
+    scene.show()
+    QTest.qWait(30)
+
+    calls = []
+    original = GlassBackdrop.material_image
+    monkeypatch.setattr(
+        GlassBackdrop,
+        "material_image",
+        lambda backdrop: calls.append(backdrop) or original(backdrop),
+    )
+    first.grab()
+    second.grab()
+    assert calls == []
+
+
+def test_setting_group_keeps_corners_outside_the_curve_transparent(qapp):
+    from qfluentwidgets import FluentIcon as FIF
+    from qfluentwidgets import SettingCard, SettingCardGroup
+
+    setTheme(Theme.LIGHT, save=False)
+    root = QWidget()
+    root.setObjectName("roundedTestRoot")
+    root.setStyleSheet("#roundedTestRoot { background: #ffffff; }")
+    group = SettingCardGroup("Group", root)
+    group.addSettingCard(SettingCard(FIF.SETTING, "First row", parent=group))
+    group.setGeometry(20, 20, 360, 170)
+    polish_controls(root)
+    root.resize(420, 230)
+    root.show()
+    QTest.qWait(40)
+    try:
+        image = root.grab().toImage()
+        # Inside the group's rectangular bounds but outside its rounded corner.
+        outside = image.pixelColor(group.x() + 3, group.y() + 39)
+        inside = image.pixelColor(group.x() + 40, group.y() + 72)
+        assert outside == material_color("#ffffff")
+        assert inside != outside
+    finally:
+        root.close()
+        root.deleteLater()
+        setTheme(Theme.LIGHT, save=False)
+
+
+def test_table_corner_has_no_rectangular_header_background(qapp):
+    from qfluentwidgets import TableWidget
+
+    setTheme(Theme.LIGHT, save=False)
+    root = QWidget()
+    root.setObjectName("tableRoundedTestRoot")
+    root.setStyleSheet("#tableRoundedTestRoot { background: #ffffff; }")
+    table = TableWidget(root)
+    table.setGeometry(20, 20, 380, 220)
+    table.setHorizontalHeaderLabels(["开始时间", "功能", "文件"])
+    table.verticalHeader().setVisible(True)
+    polish_controls(root)
+    root.resize(440, 280)
+    root.show()
+    QTest.qWait(40)
+    try:
+        image = root.grab().toImage()
+        # Inside the table bounds but outside its rounded corner, the parent
+        # background must remain untouched (no header/corner-button square).
+        outside = image.pixelColor(table.x() + 3, table.y() + 3)
+        inside = image.pixelColor(table.x() + 40, table.y() + 40)
+        assert outside == material_color("#ffffff")
+        assert inside != outside
+        assert not table.isCornerButtonEnabled()
+        assert table.horizontalHeader().testAttribute(Qt.WA_NoSystemBackground)
+    finally:
+        root.close()
+        root.deleteLater()
+        setTheme(Theme.LIGHT, save=False)
+
+
+def test_vector_logo_renders_crisply_at_device_resolution(qapp):
+    from videocaptioner.config import ASSETS_PATH
+    from videocaptioner.ui.view.main_window import _render_logo_pixmap
+
+    assert (ASSETS_PATH / "logo.svg").is_file()
+    pixmap = _render_logo_pixmap(42, 2.0)
+    assert pixmap.width() == 84
+    assert pixmap.height() == 84
+    assert pixmap.devicePixelRatio() == 2.0
+    image = pixmap.toImage()
+    assert image.pixelColor(0, 0).alpha() == 0
+    assert image.pixelColor(42, 42).alpha() == 255

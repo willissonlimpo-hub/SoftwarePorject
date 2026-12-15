@@ -1,10 +1,12 @@
 import atexit
 import os
 import shutil
+from functools import lru_cache
 
 import psutil
-from PyQt5.QtCore import QSize, Qt
-from PyQt5.QtGui import QColor, QIcon, QKeySequence, QPixmap
+from PyQt5.QtCore import QRectF, QSize, Qt
+from PyQt5.QtGui import QColor, QIcon, QKeySequence, QPainter, QPixmap
+from PyQt5.QtSvg import QSvgRenderer
 from PyQt5.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -39,11 +41,37 @@ from videocaptioner.ui.view.setting_interface import SettingInterface
 from videocaptioner.ui.view.subtitle_style_interface import SubtitleStyleInterface
 
 
+def _render_logo_pixmap(size, pixel_ratio=1.0):
+    """Render the vector mark at physical resolution so small UI icons stay sharp."""
+    side = max(1, round(size * max(1.0, pixel_ratio)))
+    pixmap = QPixmap(side, side)
+    pixmap.fill(Qt.transparent)
+    painter = QPainter(pixmap)
+    painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+    renderer = QSvgRenderer(str(ASSETS_PATH / "logo.svg"))
+    if renderer.isValid():
+        renderer.render(painter, QRectF(0, 0, side, side))
+    else:
+        fallback = QPixmap(str(ASSETS_PATH / "logo.png"))
+        painter.drawPixmap(QRectF(0, 0, side, side), fallback, QRectF(fallback.rect()))
+    painter.end()
+    pixmap.setDevicePixelRatio(max(1.0, pixel_ratio))
+    return pixmap
+
+
+@lru_cache(maxsize=1)
+def _application_icon():
+    icon = QIcon()
+    for size in (16, 20, 24, 32, 40, 48, 64, 128, 256):
+        icon.addPixmap(_render_logo_pixmap(size))
+    return icon
+
+
 class MainWindow(FramelessMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(APP_DISPLAY_NAME)
-        self.setWindowIcon(QIcon(str(ASSETS_PATH / "logo.png")))
+        self.setWindowIcon(_application_icon())
         self.resize(1240, 860)
         self.setMinimumSize(1080, 760)
         initialize_fonts()
@@ -91,11 +119,9 @@ class MainWindow(FramelessMainWindow):
         self.sidebar_layout.setSpacing(8)
 
         mark = label("")
-        mark.setPixmap(
-            QPixmap(str(ASSETS_PATH / "logo.png")).scaled(
-                42, 42, Qt.KeepAspectRatio, Qt.SmoothTransformation
-            )
-        )
+        screen = QApplication.primaryScreen()
+        pixel_ratio = screen.devicePixelRatio() if screen is not None else 1.0
+        mark.setPixmap(_render_logo_pixmap(42, pixel_ratio))
         mark.setAlignment(Qt.AlignCenter)
         mark.setFixedSize(48, 48)
         mark.setToolTip("智幕")

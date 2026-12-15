@@ -70,24 +70,37 @@ def clean() -> None:
 
 
 def prepare_ffmpeg() -> None:
-    """Download the current platform's static ffmpeg/ffprobe into runtime resources."""
+    """Resolve ffmpeg/ffprobe into the desktop runtime resource directory."""
+    runtime_bin = RUNTIME_DIR / "resource" / "bin"
+    runtime_bin.mkdir(parents=True, exist_ok=True)
+
+    sources: dict[str, Path] = {}
     try:
         from static_ffmpeg.run import (
             get_or_fetch_platform_executables_else_raise,
             get_platform_key,
         )
     except ImportError as exc:
-        raise RuntimeError(
-            "static-ffmpeg is required for desktop builds. "
-            "Run with: uv run --with pyinstaller --with static-ffmpeg python scripts/build_desktop.py"
-        ) from exc
+        # Release builds normally use static-ffmpeg, while development
+        # machines can reuse an already installed FFmpeg without network.
+        for name in ("ffmpeg", "ffprobe"):
+            location = shutil.which(name)
+            if not location:
+                raise RuntimeError(
+                    f"static-ffmpeg is not installed and {name} was not found on PATH. "
+                    "Install static-ffmpeg or FFmpeg before building."
+                ) from exc
+            sources[name] = Path(location)
+    else:
+        cache_dir = BUILD_DIR / "static-ffmpeg" / get_platform_key()
+        ffmpeg, ffprobe = get_or_fetch_platform_executables_else_raise(
+            download_dir=str(cache_dir)
+        )
+        sources = {"ffmpeg": Path(ffmpeg), "ffprobe": Path(ffprobe)}
 
-    runtime_bin = RUNTIME_DIR / "resource" / "bin"
-    runtime_bin.mkdir(parents=True, exist_ok=True)
-    cache_dir = BUILD_DIR / "static-ffmpeg" / get_platform_key()
-    ffmpeg, ffprobe = get_or_fetch_platform_executables_else_raise(download_dir=str(cache_dir))
-    for src in [Path(ffmpeg), Path(ffprobe)]:
-        dst = runtime_bin / src.name
+    for name, src in sources.items():
+        filename = f"{name}.exe" if platform.system() == "Windows" else name
+        dst = runtime_bin / filename
         if dst.exists():
             dst.chmod(dst.stat().st_mode | stat.S_IWUSR)
         shutil.copy2(src, dst)
