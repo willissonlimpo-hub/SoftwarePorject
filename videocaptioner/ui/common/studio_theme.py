@@ -31,6 +31,7 @@ from PyQt5.QtGui import (
     QRegion,
 )
 from PyQt5.QtWidgets import (
+    QAbstractButton,
     QAbstractItemView,
     QAbstractSpinBox,
     QApplication,
@@ -69,7 +70,8 @@ from qfluentwidgets import (
 from qfluentwidgets.common.icon import FluentIconBase, Icon, drawIcon
 from qfluentwidgets.common.style_sheet import CustomStyleSheet, addStyleSheet
 
-from videocaptioner.ui.common.atrium_material import (
+from videocaptioner.ui.common.rust_glass import GlassScene
+from videocaptioner.ui.common.rust_glass_material import (
     ACCENT,
     ACCENT_HOVER,
     ACCENT_PRESSED,
@@ -98,7 +100,7 @@ DARK = palette(True)
 FONT_PREFERENCES = (GUI_FONT_FAMILY, *FALLBACK_FONT_FAMILIES)
 FONT_FAMILIES = list(FONT_PREFERENCES)
 FONT_CSS = "'Noto Sans SC'"
-GUI_RADIUS = 24
+GUI_RADIUS = 28
 WORKFLOW_TAB_ICON_SIZE = 28
 WORKFLOW_TAB_TEXT_SIZE = 18
 WORKFLOW_TAB_CONTENT_GAP = 6
@@ -131,12 +133,15 @@ def colors(widget=None):
         return dict(DARK if isDarkTheme() else LIGHT)
     backdrop._prepare_images()
     point = backdrop.mapFromGlobal(widget.mapToGlobal(widget.rect().center()))
-    cache_key = (id(backdrop), backdrop._material_key, point.x(), point.y())
+    cache_key = (id(backdrop), backdrop._material_key, backdrop._gpu_scene.frame_revision, point.x(), point.y())
     if getattr(widget, "_atrium_color_key", None) == cache_key:
         return dict(widget._atrium_colors)
-    image = backdrop._material
-    x = min(max(point.x(), 0), image.width() - 1)
-    y = min(max(point.y(), 0), image.height() - 1)
+    scene = backdrop._gpu_scene
+    frame_valid = not scene.frame.isNull() and scene.frame_key == scene._size_key()
+    image = scene.frame if frame_valid else backdrop._material
+    ratio = image.width() / max(1, backdrop.width())
+    x = min(max(round(point.x() * ratio), 0), image.width() - 1)
+    y = min(max(round(point.y() * ratio), 0), image.height() - 1)
     previous = getattr(widget, "_atrium_dark_ink", not isDarkTheme())
     samples = [
         relative_luminance(
@@ -146,7 +151,7 @@ def colors(widget=None):
         )
         for dx, dy in ((0, 0), (-12, 0), (12, 0), (0, -4), (0, 4))
     ]
-    state = ink_is_dark(sum(samples) / len(samples), previous)
+    state = (not isDarkTheme()) if not frame_valid else ink_is_dark(sum(samples) / len(samples), previous)
     widget._atrium_dark_ink = state
     widget._atrium_color_key = cache_key
     widget._atrium_colors = dict(LIGHT if state else DARK)
@@ -183,10 +188,10 @@ def _backdrop(widget):
 
 
 def glass_tint():
-    return QColor(255, 255, 255, 14 if isDarkTheme() else 30)
+    return QColor(22, 25, 31, 158) if isDarkTheme() else QColor(248, 250, 253, 155)
 
 
-def paint_glass(widget, painter, radius=24, bounds=None, tint=None, draw_edge=True):
+def paint_glass(widget, painter, radius=28, bounds=None, tint=None, draw_edge=True):
     """A cached background lens, thin dispersion rim and directional highlight."""
     painter.setRenderHint(QPainter.Antialiasing)
     rect = bounds or QRectF(widget.rect()).adjusted(1, 1, -1, -1)
@@ -194,6 +199,14 @@ def paint_glass(widget, painter, radius=24, bounds=None, tint=None, draw_edge=Tr
     backdrop = _backdrop(widget)
     painter.save()
     painter.setClipPath(path)
+    if backdrop is not None:
+        kind = "field" if isinstance(widget, (QLineEdit, QAbstractSpinBox)) else "control" if isinstance(widget, QAbstractButton) else "panel"
+        if backdrop._gpu_scene.draw(widget, painter, rect, radius, kind):
+            painter.restore()
+            if widget.property("dragActive"):
+                painter.setPen(QPen(QColor(ACCENT), 2))
+                painter.drawPath(path)
+            return
     if backdrop is not None and widget.width() > 0 and widget.height() > 0:
         backdrop._prepare_images()
         offset = backdrop.mapFromGlobal(widget.mapToGlobal(QPoint()))
@@ -206,7 +219,7 @@ def paint_glass(widget, painter, radius=24, bounds=None, tint=None, draw_edge=Tr
             widget.height(),
             round(radius),
         )
-        if is_scrolling(widget):
+        if is_scrolling(widget) or (backdrop._gpu_scene.binary is not None and not backdrop._gpu_scene.failed):
             # During motion, sample the shared preblurred image. No per-control
             # PIL mesh, RGB split, conversion or texture allocation on a frame.
             painter.drawImage(
@@ -224,7 +237,7 @@ def paint_glass(widget, painter, radius=24, bounds=None, tint=None, draw_edge=Tr
                 )
             widget._atrium_lens = refract(source, (x, y, widget.width(), widget.height()), radius)
             widget._atrium_lens_key = key
-        if not is_scrolling(widget):
+        if not is_scrolling(widget) and not (backdrop._gpu_scene.binary is not None and not backdrop._gpu_scene.failed):
             painter.drawImage(0, 0, widget._atrium_lens)
     else:
         painter.fillPath(path, material_color(colors()["surface"]))
@@ -234,7 +247,7 @@ def paint_glass(widget, painter, radius=24, bounds=None, tint=None, draw_edge=Tr
         edge = QLinearGradient(rect.topLeft(), rect.bottomRight())
         edge.setColorAt(0, QColor(255, 255, 255, 220))
         edge.setColorAt(0.35, QColor(230, 248, 255, 90))
-        edge.setColorAt(0.68, QColor(237, 208, 255, 36))
+        edge.setColorAt(0.68, QColor(228, 237, 248, 36))
         edge.setColorAt(1, QColor(255, 255, 255, 130))
         painter.setBrush(Qt.NoBrush)
         painter.setPen(QPen(edge, 1))
@@ -245,7 +258,7 @@ def paint_glass(widget, painter, radius=24, bounds=None, tint=None, draw_edge=Tr
 
 
 class GlassBackdrop(QWidget):
-    """Original Atrium-like ribbon scene, with a separately frosted lens source."""
+    """rust-glass GPU scene with a preblurred native compatibility material."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -253,15 +266,21 @@ class GlassBackdrop(QWidget):
         self._wallpaper = QImage()
         self._material = QImage()
         self._source = None
+        self._gpu_scene = GlassScene(self)
 
     def _prepare_images(self):
-        key = (self.width(), self.height(), isDarkTheme())
+        key = (self.width(), self.height(), isDarkTheme(), self.devicePixelRatioF())
         if key == self._material_key or min(key[:2]) <= 0:
             return
-        self._wallpaper = backdrop_image(*key)
-        self._source = frosted_source(self._wallpaper)
+        width, height, dark, dpr = key
+        self._wallpaper = backdrop_image(round(width * dpr), round(height * dpr), dark).copy()
+        self._wallpaper.setDevicePixelRatio(dpr)
+        logical_wallpaper = self._wallpaper.scaled(width, height, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
+        logical_wallpaper.setDevicePixelRatio(1.0)
+        self._source = frosted_source(logical_wallpaper)
         self._material = to_qimage(self._source)
         self._material_key = key
+        self._gpu_scene.schedule()
 
     def material_image(self):
         self._prepare_images()
@@ -297,9 +316,9 @@ def _line_icon(icon, size, color):
 
 
 class GlassPanel(QWidget):
-    def __init__(self, parent=None, radius=24):
+    def __init__(self, parent=None, radius=28):
         super().__init__(parent)
-        self.radius = min(24, radius)
+        self.radius = min(28, radius)
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -333,18 +352,20 @@ class GlassSurfaceFilter(QObject):
                 backdrop = _backdrop(obj)
                 if backdrop is not None:
                     offset = backdrop.mapFromGlobal(obj.mapToGlobal(QPoint()))
-                    painter.drawImage(QPointF(-offset.x(), -offset.y()), backdrop.material_image())
-                    painter.fillRect(
-                        obj.rect(),
-                        glass_tint(),
-                    )
+                    backdrop._prepare_images()
+                    scene = backdrop._gpu_scene
+                    if not scene.frame.isNull() and scene.frame_key == scene._size_key():
+                        painter.drawImage(QPointF(-offset.x(), -offset.y()), scene.frame)
+                    else:
+                        painter.drawImage(QPointF(-offset.x(), -offset.y()), backdrop.material_image())
+                        painter.fillRect(obj.rect(), glass_tint())
                 painter.setPen(QPen(material_color(colors()["border"]), 0.6))
                 painter.drawLine(20, obj.height() - 1, obj.width() - 20, obj.height() - 1)
             else:
                 rect = QRectF(obj.rect()).adjusted(1, 1, -1, -1)
                 if isinstance(obj, SettingCardGroup):
                     rect.setTop(36)
-                paint_glass(obj, painter, obj.property("glassRadius") or 24, rect)
+                paint_glass(obj, painter, obj.property("glassRadius") or 28, rect)
             return True
         return super().eventFilter(obj, event)
 
@@ -383,7 +404,7 @@ def _paint_primary_toggle_content(button, painter):
         painter.drawText(label_rect, alignment, text)
 
 
-def _animate_control_state(widget, name, target, duration=140, immediate=False):
+def _animate_control_state(widget, name, target, duration=130, immediate=False):
     """Retarget from the current frame, without queued or perpetual animations."""
     attribute = "_studio_" + name.lower() + "_animation"
     animation = getattr(widget, attribute, None)
@@ -483,8 +504,8 @@ def paint_control_feedback(widget, painter, rect, primary=False, selected=False,
             rect.topLeft() + QPointF(rect.width() * press * 0.22, 0), rect.bottomRight()
         )
         edge.setColorAt(0, QColor(255, 255, 255, round(110 + 105 * intensity)))
-        edge.setColorAt(0.38 + 0.18 * hover, QColor(143, 199, 255, round(50 + 110 * intensity)))
-        edge.setColorAt(1, QColor(10, 132, 255, round(75 + 90 * intensity)))
+        edge.setColorAt(0.38 + 0.18 * hover, QColor(213, 232, 255, round(50 + 100 * intensity)))
+        edge.setColorAt(1, QColor(0, 122, 255, round(45 + 65 * intensity)))
         painter.setBrush(Qt.NoBrush)
         if intensity:
             # A few translucent strokes replace costly shadow/blur effects.
@@ -520,6 +541,14 @@ def paint_control_face(painter, rect, radius, c):
     painter.drawPath(path)
 
 
+def _gpu_surface_ready(widget):
+    backdrop = _backdrop(widget)
+    if backdrop is None:
+        return False
+    scene = backdrop._gpu_scene
+    return not scene.frame.isNull() and scene.frame_key == scene._size_key() and id(widget) in scene.frame_nodes
+
+
 def paint_control_surface(widget, painter, primary=False, selected=False, pressed=False):
     """Capsule glass, gradient body, and smooth mouse feedback in both themes."""
     painter.save()
@@ -529,7 +558,8 @@ def paint_control_surface(widget, painter, primary=False, selected=False, presse
     radius = (widget.height() - 2) / 2
     paint_glass(widget, painter, radius)
     rect = QRectF(widget.rect()).adjusted(2, 2, -2, -2)
-    paint_control_face(painter, rect, radius, colors(widget))
+    if not _gpu_surface_ready(widget):
+        paint_control_face(painter, rect, radius, colors(widget))
     paint_control_feedback(widget, painter, rect, primary, selected, pressed)
     painter.restore()
 
@@ -543,7 +573,8 @@ class GlassInputFilter(QObject):
             paint_glass(obj, painter, obj.height() / 2)
             path = continuous_rect(QRectF(obj.rect()).adjusted(1, 1, -1, -1), obj.height() / 2)
             c = colors(obj)
-            paint_control_face(painter, path.boundingRect(), obj.height() / 2, c)
+            if not _gpu_surface_ready(obj):
+                paint_control_face(painter, path.boundingRect(), obj.height() / 2, c)
             if obj.hasFocus():
                 painter.setBrush(Qt.NoBrush)
                 painter.setPen(QPen(QColor(ACCENT), 1.5))
@@ -593,10 +624,10 @@ def shell_styles():
         QToolButton[studioNav='true']:checked {{ background: transparent; border-color: transparent; color: {c["accentText"]}; font-weight: 400; }}
         QToolButton[studioNav='true']:pressed {{ background: transparent; }}
         QToolButton[studioNav='true']:focus {{ border-color: {c["accent"]}; }}
-        QWidget#dropTarget {{ background: {c["glass"]}; border: 1px dashed {c["border"]}; border-radius: 12px; }}
+        QWidget#dropTarget {{ background: {c["glass"]}; border: 1px dashed {c["border"]}; border-radius: 28px; }}
         QLabel#dropIcon {{ background: transparent; border: none; }}
         QWidget#workflowTabs QToolButton {{ background: transparent; border: 1px solid transparent;
-            border-radius: 12px; color: {c["muted"]}; font-size: 14px; padding: 0 16px; }}
+            border-radius: 21px; color: {c["muted"]}; font-size: 14px; padding: 0 16px; }}
         QWidget#workflowTabs QToolButton:hover {{ color: {c["text"]}; background: transparent; }}
         QWidget#workflowTabs QToolButton:checked {{ background: transparent; color: {c["accentText"]};
             border: 1px solid transparent; font-weight: 400; }}
@@ -643,7 +674,7 @@ def control_styles(c):
         LineEdit:hover, SearchLineEdit:hover {{ border-color: {c["borderHover"]}; }}
         LineEdit:focus, SearchLineEdit:focus {{ border: 1px solid {c["focus"]}; background: {c["field"]}; }}
         TableView, TableWidget {{ background: {c["glass"]}; alternate-background-color: {c["subtle"]};
-            color: {c["text"]}; border: 1px solid {c["border"]}; border-radius: 16px; gridline-color: {c["border"]}; }}
+            color: {c["text"]}; border: 1px solid {c["border"]}; border-radius: 28px; gridline-color: {c["border"]}; }}
         QHeaderView {{ background: transparent; }}
         QHeaderView::section {{ background: {c["subtle"]}; color: {c["muted"]};
             border: none; border-bottom: 1px solid {c["border"]}; padding: 12px 8px; font-size: 12px; font-weight: 400; }}
@@ -654,7 +685,7 @@ def control_styles(c):
         TransparentDropDownPushButton:hover {{ background: {c["subtle"]}; }}
         TransparentDropDownPushButton:pressed {{ background: {c["tint"]}; }}
         QAbstractSpinBox {{ background: {c["glass"]}; border: 1px solid {c["border"]}; border-radius: 20px; padding: 4px 8px; min-height: 30px; }}
-        QTextEdit, TextEdit, PlainTextEdit {{ background: {c["glass"]}; border: 1px solid {c["border"]}; border-radius: 12px; }}
+        QTextEdit, TextEdit, PlainTextEdit {{ background: {c["glass"]}; border: 1px solid {c["border"]}; border-radius: 20px; }}
         QScrollBar:vertical {{ background: transparent; width: 8px; margin: 2px; }}
         QScrollBar::handle:vertical {{ background: {c["controlBorder"]}; border-radius: 3px; min-height: 28px; }}
         QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0; }}
@@ -756,12 +787,12 @@ def polish_controls(root):
             or widget.property("panel")
             or widget.objectName() in panel_names
         ):
-            widget.setProperty("glassRadius", 24)
+            widget.setProperty("glassRadius", 28)
             widget.installEventFilter(root._glass_filter)
         if isinstance(widget, CardWidget):
-            widget.setBorderRadius(24)
+            widget.setBorderRadius(28)
         if isinstance(widget, (TableView, TableWidget)):
-            widget.setBorderRadius(24)
+            widget.setBorderRadius(28)
     for widget in root.findChildren(QLabel):
         role = widget.property("role")
         size = 20 if role in ("brand", "pageTitle") else 12 if role in ("caption", "muted") else 14

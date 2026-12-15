@@ -144,6 +144,7 @@ def verify_bundle() -> None:
     data_root = bundle / "_internal"
     required = [
         data_root / "resource" / "assets" / "logo.png",
+        data_root / "resource" / "bin" / ("zhimu-glass.exe" if platform.system() == "Windows" else "zhimu-glass"),
         data_root / "resource" / "fonts" / "NotoSansSC-Regular.ttf",
         data_root / "resource" / "gui_fonts" / "HarmonyOS_Sans_SC" / "HarmonyOS_Sans_SC_Regular.ttf",
         data_root / "resource" / "gui_fonts" / "HarmonyOS_Sans_SC" / "HarmonyOS_Sans_SC_Medium.ttf",
@@ -178,6 +179,8 @@ def main() -> int:
     if args.clean:
         clean()
     ensure_version_file(version)
+    _run([sys.executable, str(ROOT / "scripts" / "build_rust_glass.py"),
+          "--destination", str(RUNTIME_DIR / "resource" / "bin")])
     prepare_ffmpeg()
     build_pyinstaller()
     verify_bundle()

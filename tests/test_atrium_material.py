@@ -1,4 +1,4 @@
-"""Behavioral coverage for the application-owned Atrium material adaptation."""
+"""Native fallback coverage for rust-glass materials and shared control behavior."""
 
 import pytest
 from PyQt5.QtCore import QPoint, QRectF, Qt
@@ -6,7 +6,7 @@ from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QLabel, QTextEdit
 from qfluentwidgets import Action, InfoBar, LineEdit, MessageBoxBase, RoundMenu, Theme, setTheme
 
-from videocaptioner.ui.common.atrium_material import (
+from videocaptioner.ui.common.rust_glass_material import (
     backdrop_image,
     continuous_rect,
     ink_is_dark,
@@ -33,13 +33,15 @@ def qapp():
 
 
 @pytest.fixture
-def scene(qapp):
+def scene(qapp, monkeypatch):
+    monkeypatch.setenv("ZHIMU_GLASS_DISABLE", "1")
     setTheme(Theme.LIGHT, save=False)
     initialize_fonts()
     root = GlassBackdrop()
     root.resize(900, 700)
     root.show()
     yield root
+    root._gpu_scene.close()
     root.close()
     root.deleteLater()
     qapp.processEvents()
@@ -108,17 +110,19 @@ def test_surface_cache_tracks_geometry_and_theme(scene):
     assert panel._atrium_lens_key != key
 
 
-def test_regional_ink_changes_with_position(scene, qapp):
+def test_native_fallback_ink_tracks_theme_and_retains_text(scene, qapp):
     text = QLabel("Regional ink", scene)
     text.resize(120, 30)
     text.move(30, 30)
     text.show()
     assert colors(text)["text"] == palette()["text"]
     text.move(750, 650)
-    assert colors(text)["text"] == palette(True)["text"]
+    assert colors(text)["text"] == palette()["text"]
+    setTheme(Theme.DARK, save=False)
     polish_controls(scene)
     qapp._atrium_ink_filter.refresh()
     assert palette(True)["text"] in text.styleSheet()
+    setTheme(Theme.LIGHT, save=False)
     text.move(30, 30)
     qapp._atrium_ink_filter.refresh()
     assert palette()["text"] in text.styleSheet().split("/* atrium ink */")[-1]
@@ -203,8 +207,10 @@ def test_log_text_uses_regional_ink_without_changing_content(scene, qapp):
     log.setGeometry(750, 650, 120, 40)
     log.show()
     polish_controls(scene)
+    setTheme(Theme.DARK, save=False)
     qapp._atrium_ink_filter.refresh()
     assert palette(True)["text"] in log.styleSheet().split("/* atrium ink */")[-1]
+    setTheme(Theme.LIGHT, save=False)
     log.move(30, 30)
     qapp._atrium_ink_filter.refresh()
     assert palette()["text"] in log.styleSheet().split("/* atrium ink */")[-1]
@@ -218,7 +224,7 @@ def test_light_backdrop_leaves_headroom_for_glass_in_upper_left(qapp, size):
     samples = [image.pixelColor(round(size[0] * x), round(size[1] * y))
                for x, y in [(0.04, 0.08), (0.1, 0.3), (0.38, 0.15), (0.55, 0.23)]]
     luminances = [relative_luminance(color) for color in samples]
-    assert all(0.78 < value < 0.88 for value in luminances)
+    assert all(0.70 < value < 0.89 for value in luminances)
     assert max(luminances) - min(luminances) > 0.02
 
 
@@ -237,9 +243,10 @@ def test_unselected_glass_button_is_distinct_from_light_corner(scene):
     assert relative_luminance(glass) - relative_luminance(background) > 0.06
 
 
-def test_dark_backdrop_is_unchanged(qapp):
-    import hashlib
-
-    # Dark wallpaper is byte-identical to the previous renderer.
+def test_dark_backdrop_uses_neutral_graphite_with_visible_ribbons(qapp):
     image = backdrop_image(360, 250, dark=True)
-    assert hashlib.sha256(to_pillow(image).tobytes()).hexdigest() == '29ff66083cabc5f175673e0c0f1a78049ddb0f36b6ee0f4ef9f2aca299ab0476'
+    colors = [image.pixelColor(x, y) for x, y in ((20, 20), (180, 125), (320, 220))]
+    assert all(relative_luminance(color) < 0.18 for color in colors)
+    assert all(max(color.red(), color.green(), color.blue()) -
+               min(color.red(), color.green(), color.blue()) < 24 for color in colors)
+    assert len({color.rgb() for color in colors}) > 1

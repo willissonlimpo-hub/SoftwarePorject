@@ -18,6 +18,9 @@ def _data(src: Path, dest: str):
 
 
 datas = [
+    _data(ROOT / "THIRD_PARTY_NOTICES.md", "."),
+    _data(ROOT / "native" / "vendor" / "rust-glass" / "LICENSE-MIT", "licenses/rust-glass"),
+    _data(ROOT / "native" / "vendor" / "rust-glass" / "LICENSE-APACHE", "licenses/rust-glass"),
     _data(ROOT / "resource" / "assets", "resource/assets"),
     _data(ROOT / "resource" / "fonts", "resource/fonts"),
     _data(ROOT / "resource" / "gui_fonts", "resource/gui_fonts"),

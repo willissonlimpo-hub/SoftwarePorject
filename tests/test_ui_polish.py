@@ -8,7 +8,7 @@ from PyQt5.QtWidgets import QApplication, QScrollArea, QVBoxLayout, QWidget
 from qfluentwidgets import ScrollArea, TableWidget, Theme, setTheme
 
 from videocaptioner.ui.common import studio_theme
-from videocaptioner.ui.common.atrium_material import material_color, palette
+from videocaptioner.ui.common.rust_glass_material import material_color, palette
 from videocaptioner.ui.common.scrolling import configure_scrolling, is_scrolling
 
 
@@ -158,6 +158,7 @@ def test_table_scroll_is_per_pixel(qapp):
 
 
 def test_scroll_motion_skips_refraction_then_restores_it(qapp, monkeypatch):
+    monkeypatch.setenv("ZHIMU_GLASS_DISABLE", "1")
     setTheme(Theme.LIGHT, save=False)
     studio_theme.initialize_fonts()
     scene = studio_theme.GlassBackdrop()
@@ -181,6 +182,7 @@ def test_scroll_motion_skips_refraction_then_restores_it(qapp, monkeypatch):
     QTest.qWait(220)
     panel.grab()
     assert calls
+    scene._gpu_scene.close()
     scene.close()
     scene.deleteLater()
 
