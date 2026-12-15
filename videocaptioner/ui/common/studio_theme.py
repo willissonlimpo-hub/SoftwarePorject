@@ -88,16 +88,17 @@ from videocaptioner.ui.common.atrium_material import (
     relative_luminance,
     to_qimage,
 )
+from videocaptioner.ui.common.scrolling import configure_scrolling, is_scrolling
 
 LIGHT = palette()
 DARK = palette(True)
 FONT_FAMILIES = [
     "MiSans",
-    "Segoe UI Variable",
-    "Segoe UI",
+    "Noto Sans SC",
     "Microsoft YaHei UI",
     "Microsoft YaHei",
-    "Noto Sans SC",
+    "Segoe UI Variable",
+    "Segoe UI",
 ]
 FONT_CSS = "'Noto Sans SC'"
 GUI_RADIUS = 24
@@ -107,7 +108,7 @@ WORKFLOW_TAB_CONTENT_GAP = 6
 
 
 def initialize_fonts():
-    """Use Windows UI typography for Latin and Simplified Chinese text."""
+    """Load the same Chinese-first UI family for Latin and Chinese glyphs."""
     global FONT_FAMILIES, FONT_CSS
     app = QApplication.instance()
     if not app.property("studioFontsLoaded"):
@@ -115,7 +116,10 @@ def initialize_fonts():
         QFontDatabase.addApplicationFont(str(font_dir / "NotoSansSC-Regular.ttf"))
         if os.name == "nt":
             system_fonts = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
-            for filename in ("segoeui.ttf", "segoeuib.ttf", "msyh.ttc", "msyhbd.ttc"):
+            for filename in (
+                "MiSans-Regular.otf", "MiSans-Regular.ttf", "MiSans-Medium.otf",
+                "NotoSansSC-VF.ttf", "msyh.ttc", "msyhbd.ttc", "segoeui.ttf", "segoeuib.ttf",
+            ):
                 QFontDatabase.addApplicationFont(str(system_fonts / filename))
         app.setProperty("studioFontsLoaded", True)
         app._studio_popup_filter = StudioPopupFilter(app)
@@ -125,11 +129,11 @@ def initialize_fonts():
         name
         for name in (
             "MiSans",
-            "Segoe UI Variable",
-            "Segoe UI",
+            "Noto Sans SC",
             "Microsoft YaHei UI",
             "Microsoft YaHei",
-            "Noto Sans SC",
+            "Segoe UI Variable",
+            "Segoe UI",
         )
         if name in installed
     ]
@@ -155,6 +159,9 @@ def colors(widget=None):
         return dict(DARK if isDarkTheme() else LIGHT)
     backdrop._prepare_images()
     point = backdrop.mapFromGlobal(widget.mapToGlobal(widget.rect().center()))
+    cache_key = (id(backdrop), backdrop._material_key, point.x(), point.y())
+    if getattr(widget, "_atrium_color_key", None) == cache_key:
+        return dict(widget._atrium_colors)
     image = backdrop._material
     x = min(max(point.x(), 0), image.width() - 1)
     y = min(max(point.y(), 0), image.height() - 1)
@@ -169,7 +176,9 @@ def colors(widget=None):
     ]
     state = ink_is_dark(sum(samples) / len(samples), previous)
     widget._atrium_dark_ink = state
-    return dict(LIGHT if state else DARK)
+    widget._atrium_color_key = cache_key
+    widget._atrium_colors = dict(LIGHT if state else DARK)
+    return dict(widget._atrium_colors)
 
 
 def label(text, role="body", parent=None):
@@ -225,7 +234,14 @@ def paint_glass(widget, painter, radius=24, bounds=None, tint=None, draw_edge=Tr
             widget.height(),
             round(radius),
         )
-        if getattr(widget, "_atrium_lens_key", None) != key:
+        if is_scrolling(widget):
+            # During motion, sample the shared preblurred image. No per-control
+            # PIL mesh, RGB split, conversion or texture allocation on a frame.
+            painter.drawImage(
+                QRectF(widget.rect()), backdrop._material,
+                QRectF(offset.x(), offset.y(), widget.width(), widget.height()),
+            )
+        elif getattr(widget, "_atrium_lens_key", None) != key:
             # Edge-extend detached popups so their lens never samples black pixels.
             x = min(max(offset.x(), 0), max(0, backdrop.width() - widget.width()))
             y = min(max(offset.y(), 0), max(0, backdrop.height() - widget.height()))
@@ -236,7 +252,8 @@ def paint_glass(widget, painter, radius=24, bounds=None, tint=None, draw_edge=Tr
                 )
             widget._atrium_lens = refract(source, (x, y, widget.width(), widget.height()), radius)
             widget._atrium_lens_key = key
-        painter.drawImage(0, 0, widget._atrium_lens)
+        if not is_scrolling(widget):
+            painter.drawImage(0, 0, widget._atrium_lens)
     else:
         painter.fillPath(path, material_color(colors()["surface"]))
     painter.fillPath(path, glass_tint() if tint is None else tint)
@@ -431,10 +448,15 @@ def paint_control_surface(widget, painter, primary=False, selected=False, presse
     radius = (widget.height() - 2) / 2
     painter.save()
     if not enabled:
-        painter.setOpacity(0.45)
+        painter.setOpacity(0.60)
     paint_glass(widget, painter, radius)
     rect = QRectF(widget.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
     path = continuous_rect(rect, radius)
+    # A persistent neutral face and contrast rim distinguish controls on cream.
+    painter.fillPath(path, material_color(c["field"]))
+    painter.setPen(QPen(material_color(c["controlBorder"]), 1))
+    painter.setBrush(Qt.NoBrush)
+    painter.drawPath(path)
     if primary and enabled:
         color = ACCENT_PRESSED if pressed else ACCENT_HOVER if hover > 0.1 else ACCENT
         face = QLinearGradient(rect.topLeft(), rect.bottomLeft())
@@ -471,6 +493,12 @@ class GlassInputFilter(QObject):
         if event.type() == QEvent.Paint:
             painter = QPainter(obj)
             paint_glass(obj, painter, obj.height() / 2)
+            path = continuous_rect(QRectF(obj.rect()).adjusted(1, 1, -1, -1), obj.height() / 2)
+            c = colors(obj)
+            painter.fillPath(path, material_color(c["field"]))
+            painter.setBrush(Qt.NoBrush)
+            painter.setPen(QPen(material_color(c["controlBorder"]), 1))
+            painter.drawPath(path)
             if obj.hasFocus():
                 painter.setBrush(Qt.NoBrush)
                 painter.setPen(QPen(QColor(ACCENT), 1.5))
@@ -611,6 +639,7 @@ def polish_controls(root):
         root._glass_filter = GlassSurfaceFilter(root)
     if not hasattr(root, "_glass_input_filter"):
         root._glass_input_filter = GlassInputFilter(root)
+    configure_scrolling(root)
     light, dark = control_styles(LIGHT), control_styles(DARK)
     panel_names = {
         "transcription_command_container",
@@ -619,6 +648,7 @@ def polish_controls(root):
         "operation_bar_container",
     }
     for widget in root.findChildren(QWidget):
+        configure_scrolling(widget)
         widget._atrium_ink_key = None
         role = widget.property("role")
         size = 20 if role in ("brand", "pageTitle") else 12 if role in ("muted", "caption") else 14
@@ -762,12 +792,8 @@ def polish_controls(root):
         if button.width() < 64 or button.height() < 28:
             continue
         button.installEventFilter(root._glass_button_filter)
-        if button.graphicsEffect() is None:
-            shadow = QGraphicsDropShadowEffect(button)
-            shadow.setBlurRadius(20)
-            shadow.setOffset(0, 2)
-            shadow.setColor(QColor(12, 18, 30, 18))
-            button.setGraphicsEffect(shadow)
+        # Panel shadows carry depth; per-button effects allocate an offscreen
+        # buffer for every control on every scroll frame, so keep rims instead.
         setCustomStyleSheet(button, light + button_css, dark + button_css)
         if type(button).__module__ == "PyQt5.QtWidgets":
             addStyleSheet(button, CustomStyleSheet(button))
@@ -804,6 +830,7 @@ class AdaptiveInkFilter(QObject):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.widgets = weakref.WeakSet()
+        self._refreshing = False
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.setInterval(45)
@@ -819,21 +846,28 @@ class AdaptiveInkFilter(QObject):
         self.timer.start()
 
     def eventFilter(self, obj, event):
-        if event.type() in (
-            QEvent.Show,
-            QEvent.Move,
-            QEvent.Resize,
-            QEvent.Wheel,
-            QEvent.PaletteChange,
+        if self._refreshing:
+            return False
+        if event.type() in (QEvent.Wheel, QEvent.Move) and is_scrolling(obj):
+            self.timer.start(150)
+        elif event.type() in (
+            QEvent.Show, QEvent.Move, QEvent.Resize, QEvent.PaletteChange,
             QEvent.MouseButtonRelease,
-        ):
+        ) and isinstance(obj, QWidget) and obj in self.widgets:
             if not self.timer.isActive():
-                self.timer.start()
+                self.timer.start(45)
         return False
 
     def refresh(self):
+        self._refreshing = True
+        try:
+            self._refresh_widgets()
+        finally:
+            self._refreshing = False
+
+    def _refresh_widgets(self):
         for widget in list(self.widgets):
-            if sip.isdeleted(widget) or not widget.isVisible():
+            if sip.isdeleted(widget) or not widget.isVisible() or is_scrolling(widget):
                 continue
             c = colors(widget)
             primary = isinstance(widget, PrimaryPushButton)

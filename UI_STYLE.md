@@ -23,3 +23,15 @@ Native OS file dialogs keep their operating-system appearance.
 `tests/test_atrium_material.py` covers material colors, lens caching/invalidation,
 regional ink, native editing, workflow selection, popup paint and deleted-widget safety.
 Use the existing feature tests to check file paths, fonts, exports and request history.
+
+## 可读性与滚动优化
+
+- 浅色控件使用更明确的半透明中性底色和细轮廓；选中、焦点保留同一蓝色强调。
+- 显式注册本机 MiSans / Noto Sans SC / 微软雅黑字体，中文优先回退，中文和拉丁字符优先使用同一家族；未安装的字体不强制指定。此变更不改变字幕字体设置。
+- 运行记录禁用单元格换行，功能列按字体度量留足宽度，较长内容省略并保留悬浮详情。
+- 滚轮使用 140 ms 可即时反向的短缓动；触控板像素输入直接响应，小幅角度累计而不丢弃，保留 Shift 横向滚动和 Ctrl 原生交互。
+- 列表按像素滚动，边界输入传递到外层滚动区域。文本编辑器保留原生滚轮逻辑。
+- 滚动时跳过逐控件折射，使用共享的预模糊背景；停止 150 ms 后恢复折射并刷新区域文字颜色。按钮去除独立阴影缓冲，面板仍保留层次。
+- 区域颜色缓存随位置、背景尺寸和主题失效，避免重复亮度采样与调色板反馈循环。
+
+`tests/test_ui_polish.py` 覆盖以上交互和缓存行为。缓动参数和渲染调用次数有回归测试，尚未给出特定硬件的帧率性能承诺。
