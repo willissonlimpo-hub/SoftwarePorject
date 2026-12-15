@@ -2,7 +2,7 @@
 
 import pytest
 from PyQt5.QtCore import QPoint, QPointF, Qt
-from PyQt5.QtGui import QFontDatabase, QFontMetrics, QWheelEvent
+from PyQt5.QtGui import QFont, QFontDatabase, QFontMetrics, QWheelEvent
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QScrollArea, QVBoxLayout, QWidget
 from qfluentwidgets import ScrollArea, TableWidget, Theme, setTheme
@@ -119,19 +119,17 @@ def test_nested_boundary_wheel_reaches_outer_area(qapp):
     outer.deleteLater()
 
 
-def test_light_controls_have_distinct_faces_and_rims():
+def test_light_controls_use_translucent_faces_and_soft_rims():
     light = palette()
-    assert material_color(light['field']).alpha() >= 110
-    assert material_color(light['controlBorder']).alpha() >= 80
+    assert 65 <= material_color(light['field']).alpha() <= 100
+    assert 30 <= material_color(light['controlBorder']).alpha() <= 50
     assert material_color(light['selected']).alpha() >= 75
 
 
 def test_font_prefers_available_chinese_family(qapp):
     studio_theme.initialize_fonts()
     installed = set(QFontDatabase().families())
-    preferred = [name for name in ('MiSans', 'Noto Sans SC', 'Microsoft YaHei UI',
-                                   'Microsoft YaHei', 'Segoe UI Variable', 'Segoe UI')
-                 if name in installed]
+    preferred = [name for name in studio_theme.FONT_PREFERENCES if name in installed]
     assert preferred
     assert studio_theme.FONT_FAMILIES == preferred
     assert studio_theme.studio_font().pixelSize() == 14
@@ -250,3 +248,42 @@ def test_keyboard_interrupts_pending_wheel_animation(area):
     area.setFocus()
     QTest.keyClick(area, Qt.Key_Down)
     assert all(animation.state() == 0 for animation in area._atrium_scroll_activity.animations.values())
+
+
+@pytest.mark.parametrize("weight", [QFont.Normal, QFont.Medium, QFont.DemiBold, QFont.Bold])
+def test_ui_font_uses_installed_weights_and_native_rasterization(qapp, weight):
+    studio_theme.initialize_fonts()
+    font = studio_theme.studio_font(14, weight)
+    assert font.weight() in studio_theme._available_font_weights(font.families()[0])
+    assert font.hintingPreference() == QFont.PreferFullHinting
+    assert font.styleStrategy() == QFont.PreferDefault
+
+
+def test_panels_do_not_redirect_child_text_through_shadow_effect(qapp):
+    panel = studio_theme.GlassPanel()
+    panel.show()
+    qapp.processEvents()
+    assert panel.graphicsEffect() is None
+    panel.close()
+    panel.deleteLater()
+
+
+def test_stylesheet_and_font_agree_on_real_heading_weight(qapp):
+    from PyQt5.QtWidgets import QLabel
+
+    studio_theme.initialize_fonts()
+    root = QWidget()
+    title, body = QLabel("工作台", root), QLabel("识别引擎", root)
+    title.setProperty("role", "pageTitle")
+    root.setStyleSheet(studio_theme.shell_styles())
+    studio_theme.polish_controls(root)
+    root.show()
+    qapp.processEvents()
+    try:
+        weights = studio_theme._available_font_weights(studio_theme.FONT_FAMILIES[0])
+        assert title.font().weight() in weights
+        assert title.font().weight() == studio_theme.studio_font(20, QFont.Bold).weight()
+        assert body.font().weight() == QFont.Normal
+    finally:
+        root.close()
+        root.deleteLater()

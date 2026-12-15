@@ -38,7 +38,6 @@ from PyQt5.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
     QButtonGroup,
-    QGraphicsDropShadowEffect,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -92,14 +91,15 @@ from videocaptioner.ui.common.scrolling import configure_scrolling, is_scrolling
 
 LIGHT = palette()
 DARK = palette(True)
-FONT_FAMILIES = [
-    "MiSans",
-    "Noto Sans SC",
+FONT_PREFERENCES = (
     "Microsoft YaHei UI",
     "Microsoft YaHei",
+    "Noto Sans SC",
+    "MiSans",
     "Segoe UI Variable",
     "Segoe UI",
-]
+)
+FONT_FAMILIES = list(FONT_PREFERENCES)
 FONT_CSS = "'Noto Sans SC'"
 GUI_RADIUS = 24
 WORKFLOW_TAB_ICON_SIZE = 28
@@ -125,29 +125,29 @@ def initialize_fonts():
         app._studio_popup_filter = StudioPopupFilter(app)
         app.installEventFilter(app._studio_popup_filter)
     installed = set(QFontDatabase().families())
-    FONT_FAMILIES = [
-        name
-        for name in (
-            "MiSans",
-            "Noto Sans SC",
-            "Microsoft YaHei UI",
-            "Microsoft YaHei",
-            "Segoe UI Variable",
-            "Segoe UI",
-        )
-        if name in installed
-    ]
+    FONT_FAMILIES = [name for name in FONT_PREFERENCES if name in installed]
+    if not FONT_FAMILIES:
+        FONT_FAMILIES = [QFontDatabase.systemFont(QFontDatabase.GeneralFont).family()]
+    _available_font_weights.cache_clear()
     FONT_CSS = ", ".join(f"'{name}'" for name in FONT_FAMILIES)
     app.setFont(studio_font())
+
+
+@lru_cache(maxsize=16)
+def _available_font_weights(family):
+    database = QFontDatabase()
+    return tuple(sorted({database.weight(family, style) for style in database.styles(family)})) or (QFont.Normal,)
 
 
 def studio_font(size=14, weight=QFont.Normal):
     font = QFont()
     font.setFamilies(FONT_FAMILIES)
     font.setPixelSize(size)
-    font.setWeight(weight)
-    font.setHintingPreference(QFont.PreferDefaultHinting)
-    font.setStyleStrategy(QFont.PreferAntialias)
+    # Request an installed face, not a synthesized Medium/DemiBold outline.
+    weights = _available_font_weights(FONT_FAMILIES[0])
+    font.setWeight(min(weights, key=lambda value: (abs(value - weight), value)))
+    font.setHintingPreference(QFont.PreferFullHinting)
+    font.setStyleStrategy(QFont.PreferDefault)
     return font
 
 
@@ -329,15 +329,6 @@ class GlassPanel(QWidget):
         super().__init__(parent)
         self.radius = min(24, radius)
 
-    def showEvent(self, event):
-        super().showEvent(event)
-        if self.graphicsEffect() is None:
-            shadow = QGraphicsDropShadowEffect(self)
-            shadow.setBlurRadius(18)
-            shadow.setOffset(0, 2)
-            shadow.setColor(QColor(28, 44, 62, 32 if isDarkTheme() else 18))
-            self.setGraphicsEffect(shadow)
-
     def paintEvent(self, event):
         painter = QPainter(self)
         paint_glass(self, painter, self.radius)
@@ -440,6 +431,27 @@ def animate_control_hover(widget, hovered):
     animation.start()
 
 
+def paint_control_face(painter, rect, radius, c):
+    """One translucent face/rim for options, buttons and editable fields."""
+    path = continuous_rect(rect, radius)
+    base = material_color(c["field"])
+    top, bottom = QColor(base), QColor(base)
+    top.setAlpha(min(255, round(base.alpha() * 1.15)))
+    bottom.setAlpha(round(base.alpha() * 0.75))
+    face = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+    face.setColorAt(0, top)
+    face.setColorAt(1, bottom)
+    painter.fillPath(path, face)
+    # Directional light replaces the heavy, uniform grey capsule outline.
+    edge = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+    edge.setColorAt(0, QColor(255, 255, 255, 160))
+    edge.setColorAt(0.45, material_color(c["controlBorder"]))
+    edge.setColorAt(1, material_color(c["controlBorder"]))
+    painter.setPen(QPen(edge, 1))
+    painter.setBrush(Qt.NoBrush)
+    painter.drawPath(path)
+
+
 def paint_control_surface(widget, painter, primary=False, selected=False, pressed=False):
     """Capsule lens with neutral interaction light and a single blue action."""
     c = colors(widget)
@@ -452,11 +464,7 @@ def paint_control_surface(widget, painter, primary=False, selected=False, presse
     paint_glass(widget, painter, radius)
     rect = QRectF(widget.rect()).adjusted(1.5, 1.5, -1.5, -1.5)
     path = continuous_rect(rect, radius)
-    # A persistent neutral face and contrast rim distinguish controls on cream.
-    painter.fillPath(path, material_color(c["field"]))
-    painter.setPen(QPen(material_color(c["controlBorder"]), 1))
-    painter.setBrush(Qt.NoBrush)
-    painter.drawPath(path)
+    paint_control_face(painter, rect, radius, c)
     if primary and enabled:
         color = ACCENT_PRESSED if pressed else ACCENT_HOVER if hover > 0.1 else ACCENT
         face = QLinearGradient(rect.topLeft(), rect.bottomLeft())
@@ -495,10 +503,7 @@ class GlassInputFilter(QObject):
             paint_glass(obj, painter, obj.height() / 2)
             path = continuous_rect(QRectF(obj.rect()).adjusted(1, 1, -1, -1), obj.height() / 2)
             c = colors(obj)
-            painter.fillPath(path, material_color(c["field"]))
-            painter.setBrush(Qt.NoBrush)
-            painter.setPen(QPen(material_color(c["controlBorder"]), 1))
-            painter.drawPath(path)
+            paint_control_face(painter, path.boundingRect(), obj.height() / 2, c)
             if obj.hasFocus():
                 painter.setBrush(Qt.NoBrush)
                 painter.setPen(QPen(QColor(ACCENT), 1.5))
@@ -550,11 +555,11 @@ def shell_styles():
         QLabel[role='brand'], QLabel[role='pageTitle'] {{ font-size: 20px; font-weight: 600; }}
         QLabel[role='muted'], QLabel[role='caption'] {{ color: {c["muted"]}; font-size: 12px; }}
         QLabel[role='section'], QLabel[role='field'], QLabel[role='cardTitle'],
-        QLabel[role='statusValue'] {{ font-size: 14px; font-weight: 500; }}
+        QLabel[role='statusValue'] {{ font-size: 14px; font-weight: 400; }}
         QToolButton[studioNav='true'] {{ background: transparent; border: 1px solid transparent;
             border-radius: 23px; padding: 0 12px; text-align: left; }}
         QToolButton[studioNav='true']:hover {{ background: transparent; }}
-        QToolButton[studioNav='true']:checked {{ background: transparent; border-color: transparent; color: {c["accentText"]}; font-weight: 500; }}
+        QToolButton[studioNav='true']:checked {{ background: transparent; border-color: transparent; color: {c["accentText"]}; font-weight: 400; }}
         QToolButton[studioNav='true']:pressed {{ background: transparent; }}
         QToolButton[studioNav='true']:focus {{ border-color: {c["accent"]}; }}
         QWidget#dropTarget {{ background: {c["glass"]}; border: 1px dashed {c["border"]}; border-radius: 12px; }}
@@ -563,7 +568,7 @@ def shell_styles():
             border-radius: 12px; color: {c["muted"]}; font-size: 14px; padding: 0 16px; }}
         QWidget#workflowTabs QToolButton:hover {{ color: {c["text"]}; background: transparent; }}
         QWidget#workflowTabs QToolButton:checked {{ background: transparent; color: {c["accentText"]};
-            border: 1px solid transparent; font-weight: 500; }}
+            border: 1px solid transparent; font-weight: 400; }}
         QWidget#workflowTabs QToolButton:focus {{ border-color: {c["accent"]}; }}
         QScrollArea {{ background: transparent; border: none; }}
         QScrollArea > QWidget > QWidget {{ background: transparent; }}
@@ -590,7 +595,7 @@ def control_styles(c):
         QPushButton:pressed, PushButton:pressed {{ background: {c["tint"]}; }}
         QPushButton:disabled, PushButton:disabled {{ color: {c["muted"]}; background: {c["subtle"]}; }}
         PrimaryPushButton {{ background: {primary};
-            border: 1px solid {primary}; color: {primary_text}; padding: 5px 20px; font-weight: 500; }}
+            border: 1px solid {primary}; color: {primary_text}; padding: 5px 20px; font-weight: 400; }}
         PrimaryPushButton:hover {{ background: {primary_end}; }}
         PrimaryPushButton:pressed {{ background: {primary}; border-color: {c["accent"]}; }}
         PrimaryPushButton:disabled {{ background: {c["subtle"]}; border-color: {c["border"]}; color: {c["muted"]}; }}
@@ -610,7 +615,7 @@ def control_styles(c):
             color: {c["text"]}; border: 1px solid {c["border"]}; border-radius: 16px; gridline-color: {c["border"]}; }}
         QHeaderView {{ background: transparent; }}
         QHeaderView::section {{ background: {c["subtle"]}; color: {c["muted"]};
-            border: none; border-bottom: 1px solid {c["border"]}; padding: 12px 8px; font-size: 12px; font-weight: 500; }}
+            border: none; border-bottom: 1px solid {c["border"]}; padding: 12px 8px; font-size: 12px; font-weight: 400; }}
         QTableView::item {{ padding: 8px 12px; border-bottom: 1px solid {c["border"]}; }}
         QTableView::item:selected {{ color: {c["text"]}; background: {c["tint"]}; }}
         QTableView::item:hover {{ background: {c["hover"]}; }}
@@ -652,15 +657,10 @@ def polish_controls(root):
         widget._atrium_ink_key = None
         role = widget.property("role")
         size = 20 if role in ("brand", "pageTitle") else 12 if role in ("muted", "caption") else 14
-        bold = role in ("brand", "pageTitle", "section", "field", "cardTitle", "statusValue")
         widget.setFont(
             studio_font(
                 size,
-                QFont.DemiBold
-                if role in ("brand", "pageTitle")
-                else QFont.Medium
-                if bold
-                else QFont.Normal,
+                QFont.Bold if role in ("brand", "pageTitle") else QFont.Normal,
             )
         )
         if hasattr(widget, "_studio_icon"):
@@ -693,7 +693,7 @@ def polish_controls(root):
             widget.setProperty("atriumInput", True)
         if isinstance(widget, SettingCardGroup):
             widget.titleLabel.setProperty("role", "section")
-            widget.titleLabel.setFont(studio_font(14, QFont.DemiBold))
+            widget.titleLabel.setFont(studio_font(14))
             widget.cardLayout.setSpacing(0)
             widget.installEventFilter(root._glass_filter)
         elif hasattr(widget, "contentLabel") and hasattr(widget, "titleLabel"):
@@ -734,13 +734,7 @@ def polish_controls(root):
     for widget in root.findChildren(QLabel):
         role = widget.property("role")
         size = 20 if role in ("brand", "pageTitle") else 12 if role in ("caption", "muted") else 14
-        weight = (
-            600
-            if role in ("brand", "pageTitle")
-            else 500
-            if role in ("section", "field", "cardTitle", "statusValue")
-            else 400
-        )
+        weight = 600 if role in ("brand", "pageTitle") else 400
         if widget.objectName() == "dropIcon":
             continue
         widget.setStyleSheet(
@@ -749,11 +743,7 @@ def polish_controls(root):
         widget.setFont(
             studio_font(
                 size,
-                QFont.DemiBold
-                if weight == 600
-                else QFont.Medium
-                if weight == 500
-                else QFont.Normal,
+                QFont.Bold if weight == 600 else QFont.Normal,
             )
         )
     if not hasattr(root, "_glass_button_filter"):
@@ -792,8 +782,7 @@ def polish_controls(root):
         if button.width() < 64 or button.height() < 28:
             continue
         button.installEventFilter(root._glass_button_filter)
-        # Panel shadows carry depth; per-button effects allocate an offscreen
-        # buffer for every control on every scroll frame, so keep rims instead.
+        # Edge highlights carry depth without offscreen effects on text.
         setCustomStyleSheet(button, light + button_css, dark + button_css)
         if type(button).__module__ == "PyQt5.QtWidgets":
             addStyleSheet(button, CustomStyleSheet(button))
