@@ -2,9 +2,10 @@ import atexit
 import os
 import shutil
 from functools import lru_cache
+from pathlib import Path
 
 import psutil
-from PyQt5.QtCore import QRectF, QSize, Qt
+from PyQt5.QtCore import QRectF, QSize, Qt, QThread, QTimer
 from PyQt5.QtGui import QColor, QIcon, QKeySequence, QPainter, QPixmap
 from PyQt5.QtSvg import QSvgRenderer
 from PyQt5.QtWidgets import (
@@ -23,6 +24,7 @@ from qframelesswindow import FramelessMainWindow, StandardTitleBar
 
 from videocaptioner.config import APP_DISPLAY_NAME, ASSETS_PATH
 from videocaptioner.core.constant import INFOBAR_DURATION_FOREVER
+from videocaptioner.core.data.session import current_user
 from videocaptioner.ui.common.studio_theme import (
     GlassBackdrop,
     GlassPanel,
@@ -33,6 +35,14 @@ from videocaptioner.ui.common.studio_theme import (
     shell_styles,
     studio_font,
     studio_icon,
+)
+from videocaptioner.ui.view.account_interface import (
+    AccountInterface,
+    ProjectsInterface,
+    Worker,
+    confirm,
+    handle_service_errors,
+    notify,
 )
 from videocaptioner.ui.view.batch_process_interface import BatchProcessInterface
 from videocaptioner.ui.view.home_interface import HomeInterface
@@ -91,7 +101,31 @@ class MainWindow(FramelessMainWindow):
         self.subtitleStyleInterface = SubtitleStyleInterface(self)
         self.batchProcessInterface = BatchProcessInterface(self)
         self.llmLogsInterface = LLMLogsInterface(self)
+        self.projectsInterface = ProjectsInterface(self)
+        self.accountInterface = AccountInterface(self)
+        self.projectsInterface.openRequested.connect(self.open_project)
+        self.accountInterface.logoutRequested.connect(self.logout)
+        self.settings_restored = False
+        self.logout_requested = False
         self.initNavigation()
+        self.session_timer=QTimer(self)
+        self.session_timer.timeout.connect(self.check_session)
+        self.session_timer.start(1000)
+        self.session_probe=None
+        self.probe_ticks=0
+        self.preferences_timer = QTimer(self)
+        self.preferences_timer.setSingleShot(True)
+        self.preferences_timer.setInterval(600)
+        self.preferences_timer.timeout.connect(self.save_preferences)
+        from qfluentwidgets import ConfigItem
+
+        from videocaptioner.ui.common.config import cfg
+        for key in dir(type(cfg)):
+            item = getattr(cfg, key, None)
+            if isinstance(item, ConfigItem):
+                item.valueChanged.connect(lambda *args: self.preferences_timer.start())
+        self._saved_preferences=self._preference_values()
+        self.update_account_name()
         polish_controls(self)
         self.apply_theme()
         qconfig.themeChangedFinished.connect(self.apply_theme)
@@ -150,6 +184,8 @@ class MainWindow(FramelessMainWindow):
         self.page_title = label("工作台", "pageTitle")
         header_layout.addWidget(self.page_title)
         header_layout.addStretch(1)
+        self.account_label = label('', 'muted')
+        header_layout.addWidget(self.account_label)
         content_layout.addWidget(header)
         self.stackedWidget = QStackedWidget(content)
         self.stackedWidget.setObjectName("workspace")
@@ -178,7 +214,9 @@ class MainWindow(FramelessMainWindow):
         self._add_navigation(
             self.llmLogsInterface, FIF.HISTORY, "运行记录", "查看各功能耗时、模型用量与请求详情。"
         )
+        self._add_navigation(self.projectsInterface, FIF.FOLDER, "我的项目", "继续编辑与查找处理文件。")
         self.sidebar_layout.addStretch(1)
+        self._add_navigation(self.accountInterface, FIF.PEOPLE, "账户与数据", "个人资料、账户密码与数据备份。")
         self._add_navigation(
             self.settingInterface, FIF.SETTING, "偏好设置", "管理识别模型、翻译服务与输出选项。"
         )
@@ -251,9 +289,136 @@ class MainWindow(FramelessMainWindow):
         self.titleBar.raise_()
         self.centralWidget().update()
 
+    def check_session(self):
+        self.probe_ticks+=1
+        if self.probe_ticks%60==0 and current_user() and not current_user().expired and not self.has_active_tasks():
+            self.session_probe=Worker(current_user().profile,self)
+            self.session_probe.start()
+        if current_user() and current_user().expired:
+            self.session_timer.stop()
+            self.preferences_timer.stop()
+            self.logout_requested=True
+            notify(self,'登录已失效，无法继续同步。请导出未保存的字幕后重新登录。',True)
+            self.account_label.setText('登录已失效')
+
     def closeEvent(self, event):
+        if self.has_active_tasks():
+            notify(self, "请等待当前任务完成后再关闭软件。", True)
+            event.ignore()
+            return
+        try:
+            self.flush_user_data()
+        except Exception as error:
+            if not confirm(self,'未同步的更改',f'{error} 未同步的修改将丢失，仍要退出吗？'):
+                event.ignore()
+                return
+        batch = self.batchProcessInterface.batch_thread
+        batch.is_running = False
+        batch.wait(1000)
         super().closeEvent(event)
         QApplication.quit()
+
+    def has_active_tasks(self):
+        batch = self.batchProcessInterface.batch_thread
+        if not batch.task_queue.empty():
+            return True
+        for thread in list(batch.threads):
+            try:
+                if thread.isRunning():
+                    return True
+            except RuntimeError:
+                pass
+        for widget in [self, *self.findChildren(QWidget)]:
+            for value in vars(widget).values():
+                if isinstance(value, QThread) and value is not batch:
+                    try:
+                        if value.isRunning():
+                            return True
+                    except RuntimeError:
+                        pass
+        return False
+
+    @staticmethod
+    def _preference_values():
+        from videocaptioner.core.data.common import clean_settings
+        from videocaptioner.ui.common.config import cfg
+        values=clean_settings(cfg.toDict())
+        # Machine-specific paths should never override another device's paths.
+        values.pop('Save',None)
+        if isinstance(values.get('FasterWhisper'),dict):
+            values['FasterWhisper'].pop('ModelDir',None)
+        return values
+
+    def _save_preferences(self):
+        if not self.settings_restored:
+            from videocaptioner.ui.common.config import cfg
+            values=self._preference_values()
+            changes={}
+            for section,value in values.items():
+                previous=self._saved_preferences.get(section)
+                if value!=previous:
+                    changes[section]=({k:v for k,v in value.items() if previous.get(k)!=v}
+                        if isinstance(value,dict) and isinstance(previous,dict) else value)
+            if changes:
+                current_user().patch_preferences(changes)
+                self._saved_preferences=values
+            import json
+
+            from videocaptioner.config import GLOBAL_APPDATA_PATH
+            (GLOBAL_APPDATA_PATH / "display.json").write_text(
+                json.dumps({"scale": cfg.dpiScale.value}), encoding="utf-8")
+
+    def save_preferences(self):
+        try:
+            self._save_preferences()
+        except Exception as error:
+            notify(self, f"设置保存失败：{error}", True)
+
+    def flush_user_data(self):
+        self.homeInterface.subtitle_optimization_interface.flush_draft()
+        self._save_preferences()
+
+    def update_account_name(self):
+        self.account_label.setText(current_user().profile()['display_name'])
+
+    def logout(self):
+        if self.has_active_tasks():
+            notify(self, "请等待当前任务完成后再退出登录。", True)
+            return
+        self.logout_requested = True
+        self.close()
+        if self.isVisible():
+            self.logout_requested = False
+
+    def forget_project(self, project_id):
+        editor = self.homeInterface.subtitle_optimization_interface
+        if editor._project_id == project_id:
+            editor._draft_timer.stop()
+            editor._project_id = None
+            editor.model._data = {}
+            editor.model.layoutChanged.emit()
+            editor.subtitle_path = None
+            editor.task = None
+
+    @handle_service_errors
+    def open_project(self, project_id):
+        if self.has_active_tasks():
+            notify(self, "请等待当前任务完成后再切换项目。", True)
+            return
+        user = current_user()
+        project = user.project(project_id)
+        editor = self.homeInterface.subtitle_optimization_interface
+        editor.flush_draft()
+        versions = user.versions(project_id)
+        subtitles = [f['path'] for f in project['files'] if Path(f['path']).suffix.lower() in ('.srt', '.ass', '.vtt', '.json') and Path(f['path']).is_file()]
+        if versions or subtitles:
+            editor.load_project(project, versions, subtitles)
+            self.show_stage(2)
+        elif Path(project['source_path']).is_file():
+            self.homeInterface.task_creation_interface.search_input.setText(project['source_path'])
+            self.show_stage(0)
+        else:
+            notify(self, "项目文件已移动；有字幕草稿的项目仍可继续编辑。", True)
 
     def stop(self):
         process = psutil.Process(os.getpid())

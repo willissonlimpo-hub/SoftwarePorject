@@ -1,7 +1,7 @@
 """Presentation metrics shared by logs UI and tests; legacy JSONL remains readable."""
 STAGES = {"transcribe": "语音转录", "split": "字幕断句", "optimize": "字幕校正",
           "translate": "字幕翻译", "synthesis": "视频导出", "connection": "连接测试",
-          "subtitle": "字幕准备"}
+          "subtitle": "字幕处理"}
 
 
 def stage_name(entry):

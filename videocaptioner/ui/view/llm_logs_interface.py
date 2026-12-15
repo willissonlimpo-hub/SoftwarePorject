@@ -149,6 +149,10 @@ class LLMLogsInterface(QWidget):
         self.file_watcher.directoryChanged.connect(self._schedule_reload)
         self._load_logs()
 
+    def showEvent(self,event):
+        super().showEvent(event)
+        self.reload_timer.start()
+
     @pyqtSlot(str)
     def _schedule_reload(self, _path):
         self.reload_timer.start()
@@ -240,21 +244,30 @@ class LLMLogsInterface(QWidget):
         self.next_btn.clicked.connect(lambda: self._change_page(1))
 
     def _load_logs(self):
-        logs = []
-        try:
-            with LLM_LOG_FILE.open(encoding="utf-8") as file:
-                for line in file:
-                    try:
-                        item = json.loads(line)
-                        if isinstance(item, dict):
-                            logs.append(item)
-                    except ValueError:
-                        continue
-        except FileNotFoundError:
-            pass
-        except OSError as error:
-            InfoBar.error("读取日志失败", str(error), parent=self, duration=3000)
-            return
+        from videocaptioner.core.data.session import current_user
+        user = current_user()
+        if user:
+            try:
+                logs = user.events()
+            except ValueError as error:
+                InfoBar.error('读取记录失败', str(error),parent=self,duration=3000)
+                return
+        else:
+            logs = []
+            try:
+                with LLM_LOG_FILE.open(encoding="utf-8") as file:
+                    for line in file:
+                        try:
+                            item = json.loads(line)
+                            if isinstance(item, dict):
+                                logs.append(item)
+                        except ValueError:
+                            continue
+            except FileNotFoundError:
+                pass
+            except OSError as error:
+                InfoBar.error("读取日志失败", str(error), parent=self, duration=3000)
+                return
         self.all_logs = sorted(logs, key=lambda item: item.get("time", ""), reverse=True)
         if LLM_LOG_FILE.exists() and str(LLM_LOG_FILE) not in self.file_watcher.files():
             self.file_watcher.addPath(str(LLM_LOG_FILE))
@@ -338,7 +351,10 @@ class LLMLogsInterface(QWidget):
         polish_dialog(dialog)
         if dialog.exec():
             try:
+                from videocaptioner.core.data.session import current_user
+                if current_user():
+                    current_user().clear_events()
                 LLM_LOG_FILE.unlink(missing_ok=True)
                 self._load_logs()
-            except OSError as error:
+            except (OSError, ValueError) as error:
                 InfoBar.error("清空失败", str(error), parent=self, position=InfoBarPosition.TOP)

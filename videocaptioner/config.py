@@ -79,6 +79,12 @@ else:
     APPDATA_PATH = ROOT_PATH
     WORK_PATH = Path.home() / APP_NAME
 
+# Optional override supports isolated tests and portable data locations.
+if os.environ.get("VIDEOCAPTIONER_DATA_HOME"):
+    APPDATA_PATH = Path(os.environ["VIDEOCAPTIONER_DATA_HOME"]).expanduser().resolve()
+GLOBAL_APPDATA_PATH = APPDATA_PATH
+_session_dir = None
+
 ASSETS_PATH = RESOURCE_PATH / "assets"
 TRANSLATIONS_PATH = RESOURCE_PATH / "translations"
 
@@ -139,3 +145,26 @@ for _vlc_path in (BIN_PATH / "vlc", BUNDLED_BIN_PATH / "vlc"):
         os.environ["PYTHON_VLC_MODULE_PATH"] = str(_vlc_path)
         os.environ["VLC_PLUGIN_PATH"] = str(_vlc_path / "plugins")
         break
+
+
+def activate_profile(user_id):
+    """Select private paths before importing GUI settings, caches or workers."""
+    global APPDATA_PATH, WORK_PATH, LOG_PATH, LLM_LOG_FILE, SETTINGS_PATH
+    global CACHE_PATH, SUBTITLE_STYLE_PATH, FONTS_PATH
+    if len(user_id) != 32 or any(c not in "0123456789abcdef" for c in user_id):
+        raise ValueError("Invalid user profile identifier")
+    import tempfile
+    global _session_dir
+    _session_dir = tempfile.TemporaryDirectory(prefix="zhimu-session-",ignore_cleanup_errors=True)
+    APPDATA_PATH = Path(_session_dir.name)
+    WORK_PATH = GLOBAL_APPDATA_PATH / "users" / user_id / "work"
+    LOG_PATH = APPDATA_PATH / "logs"
+    LLM_LOG_FILE = LOG_PATH / "llm_requests.jsonl"
+    SETTINGS_PATH = APPDATA_PATH / "settings.json"
+    CACHE_PATH = APPDATA_PATH / "cache"
+    SUBTITLE_STYLE_PATH = WORK_PATH.parent / "resource" / "subtitle_style"
+    FONTS_PATH = WORK_PATH.parent / "resource" / "fonts"
+    for path in (APPDATA_PATH, WORK_PATH, LOG_PATH, CACHE_PATH):
+        path.mkdir(parents=True, exist_ok=True)
+    _copy_missing_tree(RESOURCE_PATH / "subtitle_style", SUBTITLE_STYLE_PATH)
+    _copy_missing_tree(RESOURCE_PATH / "fonts", FONTS_PATH)

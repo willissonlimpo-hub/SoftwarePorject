@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
-from PyQt5.QtCore import QAbstractTableModel, QModelIndex, Qt, QTime, pyqtSignal
+from PyQt5.QtCore import QAbstractTableModel, QModelIndex, Qt, QTime, QTimer, pyqtSignal
 from PyQt5.QtGui import QCloseEvent, QColor, QDragEnterEvent, QDropEvent, QKeyEvent
 from PyQt5.QtWidgets import (
     QAbstractItemView,
@@ -40,6 +40,7 @@ from videocaptioner.core.constant import (
     INFOBAR_DURATION_SUCCESS,
     INFOBAR_DURATION_WARNING,
 )
+from videocaptioner.core.data.common import DataError
 from videocaptioner.core.entities import (
     OutputSubtitleFormatEnum,
     SubtitleLayoutEnum,
@@ -212,6 +213,15 @@ class SubtitleInterface(QWidget):
         self.setAttribute(Qt.WA_DeleteOnClose)  # type: ignore
         self._init_ui()
         self._apply_subtitle_theme()
+        self._project_id = None
+        self._saved_draft=None
+        self._draft_worker=None
+        self._draft_timer = QTimer(self)
+        self._draft_timer.setInterval(600)
+        self._draft_timer.setSingleShot(True)
+        self._draft_timer.timeout.connect(self._autosave_draft)
+        self.model.dataChanged.connect(self._schedule_draft)
+        self.model.layoutChanged.connect(self._schedule_draft)
         self._setup_signals()
         self._update_prompt_button_style()
         self.set_values()
@@ -445,6 +455,8 @@ class SubtitleInterface(QWidget):
         """设置任务并更新UI"""
         if hasattr(self, "subtitle_optimization_thread"):
             self.subtitle_optimization_thread.stop()  # type: ignore
+        self.flush_draft()
+        self._attach_project(task.video_path or task.subtitle_path)
         self.start_button.setEnabled(True)
         self.task = task
         self.subtitle_path = task.subtitle_path
@@ -472,6 +484,83 @@ class SubtitleInterface(QWidget):
         self.model.layoutChanged.emit()
         self._update_actions()
         self.status_label.setText(self.tr("已加载文件"))
+
+    def _attach_project(self, source):
+        from videocaptioner.core.data.session import current_user
+        user = current_user()
+        self._saved_draft=None
+        self._project_id = None
+        if user and source:
+            path = str(Path(source).resolve())
+            self._project_id = user.resolve_project(path)
+            user.add_file(self._project_id, source, "input")
+
+    def _schedule_draft(self, *args):
+        if self._project_id:
+            self._draft_timer.start()
+
+    def _draft_snapshot(self):
+        if self._project_id and self.model._data:
+            return self._project_id,json.dumps(self.model._data,ensure_ascii=False)
+        return None
+
+    def _autosave_draft(self):
+        from videocaptioner.core.data.session import current_user
+        from videocaptioner.ui.view.account_interface import Worker
+        if self._draft_worker and self._draft_worker.isRunning():
+            self._draft_timer.start()
+            return
+        snapshot=self._draft_snapshot()
+        user=current_user()
+        if user and snapshot and snapshot!=self._saved_draft:
+            def upload():
+                user.save_draft(snapshot[0],json.loads(snapshot[1]))
+                return snapshot
+            self._draft_worker=Worker(upload,self)
+            self._draft_worker.succeeded.connect(self._draft_saved)
+            self._draft_worker.failed.connect(lambda message: self.status_label.setText(f'草稿同步失败：{message}'))
+            self._draft_worker.start()
+
+    def _draft_saved(self,snapshot):
+        if self._draft_snapshot()==snapshot:
+            self._saved_draft=snapshot
+
+    def flush_draft(self):
+        from videocaptioner.core.data.session import current_user
+        self._draft_timer.stop()
+        if self._draft_worker and self._draft_worker.isRunning():
+            self._draft_worker.wait()
+        snapshot=self._draft_snapshot()
+        if current_user() and snapshot and snapshot!=self._saved_draft:
+            current_user().save_draft(snapshot[0],self.model._data)
+            self._saved_draft=snapshot
+
+    def load_project(self, project, versions, subtitles):
+        self.flush_draft()
+        self._draft_timer.stop()
+        self._project_id = project['id']
+        self.task = None
+        self._locations_complete = False
+        source = Path(project['source_path'])
+        from videocaptioner import config
+        self.subtitle_path = subtitles[0] if subtitles else str(config.CACHE_PATH / f"{project['id']}_草稿.srt")
+        if versions:
+            self.model._data = json.loads(versions[0]['data'])
+            self._saved_draft=self._draft_snapshot()
+        else:
+            self.model._data = ASRData.from_subtitle_file(self.subtitle_path).to_json()
+        # Materialize a draft when its original subtitle file is no longer available.
+        if not Path(self.subtitle_path).is_file():
+            Path(self.subtitle_path).parent.mkdir(parents=True, exist_ok=True)
+            ASRData.from_json(self.model._data).save(self.subtitle_path)
+        from videocaptioner.core.data.session import current_user
+        if current_user():
+            current_user().add_file(project['id'], self.subtitle_path, 'draft')
+        video = str(source) if source.suffix.lower() not in ('.srt', '.ass', '.vtt', '.json') and source.is_file() else None
+        self.task = TaskFactory.create_subtitle_task(self.subtitle_path, video, need_next_task=False)
+        self.model.layoutChanged.emit()
+        self.refresh_locations()
+        self.status_label.setText("已恢复项目字幕")
 
     def refresh_locations(self, *args):
         if self._is_processing() or self._locations_complete or not self.subtitle_path:
@@ -653,6 +742,12 @@ class SubtitleInterface(QWidget):
             )
             self._locations_complete = True
             self.locations.set_outputs([file_path], completed=True)
+            from videocaptioner.core.data.session import current_user
+            if current_user() and self._project_id:
+                current_user().add_file(self._project_id, file_path, "export")
+                self.flush_draft()
+        except DataError as e:
+            InfoBar.warning('文件已导出，项目未同步',str(e),parent=self)
         except Exception as e:
             InfoBar.error(
                 self.tr("保存失败"),
@@ -666,6 +761,8 @@ class SubtitleInterface(QWidget):
         self.locations.open_output()
 
     def load_subtitle_file(self, file_path: str) -> None:
+        self.flush_draft()
+        self._attach_project(file_path)
         self.task = None
         self._locations_complete = False
         self.subtitle_path = absolute_path(file_path)
@@ -712,6 +809,7 @@ class SubtitleInterface(QWidget):
         event.accept()
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        self.flush_draft()
         if hasattr(self, "subtitle_optimization_thread"):
             self.subtitle_optimization_thread.stop()  # type: ignore
         super().closeEvent(event)
