@@ -1,9 +1,7 @@
 """Shared native glass surfaces, controls, and typography for Zhimu."""
 
-import os
 import weakref
 from functools import lru_cache
-from pathlib import Path
 
 from PyQt5 import sip
 from PyQt5.QtCore import (
@@ -21,7 +19,6 @@ from PyQt5.QtCore import (
 from PyQt5.QtGui import (
     QColor,
     QFont,
-    QFontDatabase,
     QFontMetrics,
     QIcon,
     QImage,
@@ -72,7 +69,6 @@ from qfluentwidgets import (
 from qfluentwidgets.common.icon import FluentIconBase, Icon, drawIcon
 from qfluentwidgets.common.style_sheet import CustomStyleSheet, addStyleSheet
 
-from videocaptioner.config import RESOURCE_PATH
 from videocaptioner.ui.common.atrium_material import (
     ACCENT,
     ACCENT_HOVER,
@@ -88,17 +84,18 @@ from videocaptioner.ui.common.atrium_material import (
     to_qimage,
 )
 from videocaptioner.ui.common.scrolling import configure_scrolling, is_scrolling
+from videocaptioner.ui.common.typography import (
+    FALLBACK_FONT_FAMILIES,
+    GUI_FONT_FAMILY,
+    ensure_gui_fonts_loaded,
+    gui_font,
+    gui_font_families,
+)
+from videocaptioner.ui.common.typography import available_font_weights as _available_font_weights
 
 LIGHT = palette()
 DARK = palette(True)
-FONT_PREFERENCES = (
-    "Microsoft YaHei UI",
-    "Microsoft YaHei",
-    "Noto Sans SC",
-    "MiSans",
-    "Segoe UI Variable",
-    "Segoe UI",
-)
+FONT_PREFERENCES = (GUI_FONT_FAMILY, *FALLBACK_FONT_FAMILIES)
 FONT_FAMILIES = list(FONT_PREFERENCES)
 FONT_CSS = "'Noto Sans SC'"
 GUI_RADIUS = 24
@@ -112,43 +109,18 @@ def initialize_fonts():
     global FONT_FAMILIES, FONT_CSS
     app = QApplication.instance()
     if not app.property("studioFontsLoaded"):
-        font_dir = RESOURCE_PATH / "fonts"
-        QFontDatabase.addApplicationFont(str(font_dir / "NotoSansSC-Regular.ttf"))
-        if os.name == "nt":
-            system_fonts = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
-            for filename in (
-                "MiSans-Regular.otf", "MiSans-Regular.ttf", "MiSans-Medium.otf",
-                "NotoSansSC-VF.ttf", "msyh.ttc", "msyhbd.ttc", "segoeui.ttf", "segoeuib.ttf",
-            ):
-                QFontDatabase.addApplicationFont(str(system_fonts / filename))
         app.setProperty("studioFontsLoaded", True)
         app._studio_popup_filter = StudioPopupFilter(app)
         app.installEventFilter(app._studio_popup_filter)
-    installed = set(QFontDatabase().families())
-    FONT_FAMILIES = [name for name in FONT_PREFERENCES if name in installed]
-    if not FONT_FAMILIES:
-        FONT_FAMILIES = [QFontDatabase.systemFont(QFontDatabase.GeneralFont).family()]
+    ensure_gui_fonts_loaded()
+    FONT_FAMILIES = gui_font_families()
     _available_font_weights.cache_clear()
     FONT_CSS = ", ".join(f"'{name}'" for name in FONT_FAMILIES)
     app.setFont(studio_font())
 
 
-@lru_cache(maxsize=16)
-def _available_font_weights(family):
-    database = QFontDatabase()
-    return tuple(sorted({database.weight(family, style) for style in database.styles(family)})) or (QFont.Normal,)
-
-
 def studio_font(size=14, weight=QFont.Normal):
-    font = QFont()
-    font.setFamilies(FONT_FAMILIES)
-    font.setPixelSize(size)
-    # Request an installed face, not a synthesized Medium/DemiBold outline.
-    weights = _available_font_weights(FONT_FAMILIES[0])
-    font.setWeight(min(weights, key=lambda value: (abs(value - weight), value)))
-    font.setHintingPreference(QFont.PreferFullHinting)
-    font.setStyleStrategy(QFont.PreferDefault)
-    return font
+    return gui_font(size, weight)
 
 
 def colors(widget=None):

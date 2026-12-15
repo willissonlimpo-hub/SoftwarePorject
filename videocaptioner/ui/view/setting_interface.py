@@ -209,7 +209,7 @@ class SettingInterface(QWidget):
         self.aboutCard = SettingCard(
             FIF.INFO,
             APP_DISPLAY_NAME,
-            f"{self.tr('版本')} {VERSION}",
+            f"{self.tr('版本')} {VERSION} · HarmonyOS Sans Fonts",
             self.aboutGroup,
         )
 

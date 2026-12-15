@@ -29,3 +29,11 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## HarmonyOS Sans Fonts
+
+HarmonyOS Sans SC Regular, Medium and Bold are distributed in
+`resource/gui_fonts/HarmonyOS_Sans_SC/` under the original HarmonyOS Sans Fonts
+License Agreement, Copyright Huawei Device Co., Ltd. The complete unmodified
+license is included as `resource/gui_fonts/HarmonyOS_Sans_SC/LICENSE.txt`.
+These files provide interface typography; subtitle font selection remains independent.

@@ -27,7 +27,7 @@ Use the existing feature tests to check file paths, fonts, exports and request h
 ## 可读性与滚动优化
 
 - 浅色控件使用半透明渐变中性底色、方向性高光与柔和细轮廓；选中、焦点保留同一蓝色强调。
-- 显式注册本机字体，优先使用 Microsoft YaHei UI / 微软雅黑，再回退至 Noto Sans SC / MiSans，中文和拉丁字符优先使用同一家族；未安装的字体不强制指定。此变更不改变字幕字体设置。
+- 显式注册本机字体，优先使用随应用分发的 HarmonyOS Sans SC 静态字体（Regular / Medium / Bold），加载失败时回退至 Microsoft YaHei UI / 微软雅黑、Noto Sans SC / MiSans，中文和拉丁字符优先使用同一家族；未安装的字体不强制指定。此变更不改变字幕字体设置。
 - 运行记录禁用单元格换行，功能列按字体度量留足宽度，较长内容省略并保留悬浮详情。
 - 滚轮使用 140 ms 可即时反向的短缓动；触控板像素输入直接响应，小幅角度累计而不丢弃，保留 Shift 横向滚动和 Ctrl 原生交互。
 - 列表按像素滚动，边界输入传递到外层滚动区域。文本编辑器保留原生滚轮逻辑。

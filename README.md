@@ -94,3 +94,5 @@ uv run --with pyinstaller --with static-ffmpeg python scripts/build_desktop.py
 ## 开源来源与许可证
 
 本项目基于 [VideoCaptioner](https://github.com/WEIFENG2333/VideoCaptioner)（原作者 Weifeng）进行二次开发，沿用 [GPL-3.0 许可证](LICENSE)。原始提交历史和相关版权声明予以保留。
+
+界面使用 [HarmonyOS Sans Fonts](https://developer.harmonyos.com/cn/docs/design/des-guides/font-0000001157868583)，其版权与许可声明见 `resource/gui_fonts/HarmonyOS_Sans_SC/LICENSE.txt`。
