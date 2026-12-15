@@ -3,7 +3,7 @@
 import pytest
 from PyQt5.QtCore import QPoint, QRectF, Qt
 from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QApplication, QLabel
+from PyQt5.QtWidgets import QApplication, QLabel, QTextEdit
 from qfluentwidgets import Action, InfoBar, LineEdit, MessageBoxBase, RoundMenu, Theme, setTheme
 
 from videocaptioner.ui.common.atrium_material import (
@@ -194,3 +194,17 @@ def test_delayed_ink_update_ignores_deleted_qt_widgets(scene, qapp):
     child.deleteLater()
     QTest.qWait(80)
     qapp._atrium_ink_filter.refresh()
+
+
+def test_log_text_uses_regional_ink_without_changing_content(scene, qapp):
+    log = QTextEdit(scene)
+    log.setPlainText("Export complete: subtitle.srt")
+    log.setGeometry(750, 650, 120, 40)
+    log.show()
+    polish_controls(scene)
+    qapp._atrium_ink_filter.refresh()
+    assert palette(True)["text"] in log.styleSheet().split("/* atrium ink */")[-1]
+    log.move(30, 30)
+    qapp._atrium_ink_filter.refresh()
+    assert palette()["text"] in log.styleSheet().split("/* atrium ink */")[-1]
+    assert log.toPlainText() == "Export complete: subtitle.srt"

@@ -813,7 +813,7 @@ class AdaptiveInkFilter(QObject):
         for widget in [root, *root.findChildren(QWidget)]:
             if isinstance(
                 widget,
-                (QLabel, QPushButton, QToolButton, QLineEdit, QAbstractSpinBox, QAbstractItemView),
+                (QLabel, QPushButton, QToolButton, QLineEdit, QTextEdit, QAbstractSpinBox, QAbstractItemView),
             ):
                 self.widgets.add(widget)
         self.timer.start()
