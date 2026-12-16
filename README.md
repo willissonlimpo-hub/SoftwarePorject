@@ -12,6 +12,7 @@
 | 多语言翻译 | 支持谷歌、MyMemory 和 OpenAI 兼容接口等翻译方式 |
 | 字幕与视频合成 | 设置字幕样式，将字幕封装或烧录到视频 |
 | 批量任务 | 添加多个处理任务，查看进度与处理结果 |
+| 账户与数据管理 | 服务端注册与身份验证、找回密码、个人项目、草稿与备份恢复 |
 | 在线视频下载 | 支持下载工具兼容的视频平台 |
 | 命令行处理 | 提供转录、翻译、合成和配音等命令 |
 
@@ -19,10 +20,12 @@
 
 ## 从源码运行
 
-需要 Git、uv，以及用于音视频处理的 FFmpeg。项目支持 Python 3.10–3.12，建议使用 Python 3.12。
+**Windows 快速体验**：解压本分支的完整源码，双击 `scripts/run.bat`。首次运行需要联网安装依赖，完成后会打开登录窗口。选择“创建账户”即可使用，不需要另外部署服务器。
+
+手动运行需要 Git、uv，以及用于音视频处理的 FFmpeg。项目支持 Python 3.10–3.12，建议使用 Python 3.12。
 
 ```powershell
-git clone --branch coursework https://github.com/willissonlimpo-hub/SoftwarePorject.git
+git clone --branch feat/user-data-management-20261216 https://github.com/willissonlimpo-hub/SoftwarePorject.git
 cd SoftwarePorject
 uv sync --frozen --python 3.12
 uv run --frozen videocaptioner-gui
@@ -41,6 +44,14 @@ uv run --frozen videocaptioner-gui
 ```
 
 修改界面或功能代码后，关闭程序并重新运行即可查看效果。内部 Python 包名和命令仍使用 `videocaptioner`。
+
+## 账户与个人项目
+
+桌面端默认会自动启动仅本机可访问的账户服务，无需手动另开终端，直接注册并登录即可。账号数据默认保存在 `~/.zhimu-server/accounts.sqlite3`，默认端口被占用时会自动选择可用端口。跨设备或多人共用账户时，可部署独立服务并将 `ZHIMU_SERVER` 指向该 HTTPS 地址；独立服务仍可通过 `python -m pip install -r server/requirements.txt` 和 `python -m server` 启动。
+
+注册后请保存一次性恢复码。“我的项目”只保存视频项目：新建项目时仅允许导入有效视频，自动生成原视频封面，并把原视频与处理完成的视频分开显示；双击项目会打开原视频所在目录，“继续编辑”才进入字幕工作台。“我的项目”同时保留任务详情和字幕版本入口。“账户与数据”可以管理个人资料、修改密码、导入导出备份及退出登录。账户服务保存账户、项目索引、草稿、设置和运行记录，原始媒体与导出文件保留在用户设备上。
+
+数据库结构、数据位置、备份范围与模块代码分工见 [用户账户与数据管理说明](docs/用户账户与数据管理.md)。命令行处理继续沿用原有入口，不需要桌面账户登录。
 
 ## 大语言模型配置
 

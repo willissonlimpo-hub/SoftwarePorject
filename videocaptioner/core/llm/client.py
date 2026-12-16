@@ -2,15 +2,13 @@
 
 import os
 import threading
-from typing import Any, List, Optional
+from typing import TYPE_CHECKING, Any, List, Optional
 from urllib.parse import urlparse, urlunparse
 
-import openai
-from openai import OpenAI
 from tenacity import (
     RetryCallState,
     retry,
-    retry_if_exception_type,
+    retry_if_exception,
     stop_after_attempt,
     wait_random_exponential,
 )
@@ -20,7 +18,10 @@ from videocaptioner.core.utils.logger import setup_logger
 
 from .request_logger import create_logging_http_client
 
-_global_client: Optional[OpenAI] = None
+if TYPE_CHECKING:
+    from openai import OpenAI
+
+_global_client: Optional["OpenAI"] = None
 _client_lock = threading.Lock()
 
 logger = setup_logger("llm_client")
@@ -49,7 +50,7 @@ def normalize_base_url(base_url: str) -> str:
     return normalized
 
 
-def get_llm_client() -> OpenAI:
+def get_llm_client() -> "OpenAI":
     """Get global LLM client instance (thread-safe singleton)."""
     global _global_client
 
@@ -64,6 +65,8 @@ def get_llm_client() -> OpenAI:
                     raise ValueError(
                         "OPENAI_BASE_URL and OPENAI_API_KEY environment variables must be set"
                     )
+
+                from openai import OpenAI
 
                 _global_client = OpenAI(
                     base_url=base_url,
@@ -80,10 +83,16 @@ def before_sleep_log(retry_state: RetryCallState) -> None:
     )
 
 
+def _is_rate_limited(error: BaseException) -> bool:
+    from openai import RateLimitError
+
+    return isinstance(error, RateLimitError)
+
+
 @retry(
     stop=stop_after_attempt(10),
     wait=wait_random_exponential(multiplier=1, min=5, max=60),
-    retry=retry_if_exception_type(openai.RateLimitError),
+    retry=retry_if_exception(_is_rate_limited),
     before_sleep=before_sleep_log,
 )
 def _call_llm_api(

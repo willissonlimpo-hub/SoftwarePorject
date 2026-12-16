@@ -54,3 +54,8 @@ videocaptioner/_version.py
 /local-changes-backup.patch
 /artifacts/
 /tmp*.png
+
+# Account service (including SQLite WAL and shared memory)
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
