@@ -7,11 +7,6 @@ import tempfile
 from pathlib import Path
 from typing import Any, Callable, List, Optional, Union
 
-try:
-    import GPUtil
-except ImportError:
-    GPUtil = None  # type: ignore[assignment]
-
 from ..utils.logger import setup_logger
 from ..utils.subprocess_helper import StreamReader
 from .asr_data import ASRData, ASRDataSeg
@@ -332,7 +327,9 @@ class FasterWhisperASR(BaseASR):
 
 def is_rtx_50_series() -> bool:
     """检测是否为 RTX 50 系显卡"""
-    if GPUtil is None:
+    try:
+        import GPUtil
+    except ImportError:
         logger.debug("GPUtil 未安装，无法检测 GPU 型号")
         return False
     try:

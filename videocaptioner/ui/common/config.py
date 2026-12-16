@@ -34,6 +34,7 @@ from videocaptioner.core.entities import (
 )
 from videocaptioner.core.translate.types import TargetLanguage
 from videocaptioner.core.utils.platform_utils import get_available_transcribe_models
+from videocaptioner.ui.common.credentials import CredentialSerializer
 
 
 class TranslatorServiceSerializer(EnumSerializer):
@@ -96,33 +97,33 @@ class Config(QConfig):
     )
 
     openai_model = ConfigItem("LLM", "OpenAI_Model", "gpt-4o-mini")
-    openai_api_key = ConfigItem("LLM", "OpenAI_API_Key", "")
+    openai_api_key = ConfigItem("LLM", "OpenAI_API_Key", "", serializer=CredentialSerializer())
     openai_api_base = ConfigItem("LLM", "OpenAI_API_Base", "https://api.openai.com/v1")
 
     silicon_cloud_model = ConfigItem("LLM", "SiliconCloud_Model", "gpt-4o-mini")
-    silicon_cloud_api_key = ConfigItem("LLM", "SiliconCloud_API_Key", "")
+    silicon_cloud_api_key = ConfigItem("LLM", "SiliconCloud_API_Key", "", serializer=CredentialSerializer())
     silicon_cloud_api_base = ConfigItem(
         "LLM", "SiliconCloud_API_Base", "https://api.siliconflow.cn/v1"
     )
 
     deepseek_model = ConfigItem("LLM", "DeepSeek_Model", "deepseek-chat")
-    deepseek_api_key = ConfigItem("LLM", "DeepSeek_API_Key", "")
+    deepseek_api_key = ConfigItem("LLM", "DeepSeek_API_Key", "", serializer=CredentialSerializer())
     deepseek_api_base = ConfigItem(
         "LLM", "DeepSeek_API_Base", "https://api.deepseek.com/v1"
     )
 
     ollama_model = ConfigItem("LLM", "Ollama_Model", "llama2")
-    ollama_api_key = ConfigItem("LLM", "Ollama_API_Key", "ollama")
+    ollama_api_key = ConfigItem("LLM", "Ollama_API_Key", "ollama", serializer=CredentialSerializer())
     ollama_api_base = ConfigItem("LLM", "Ollama_API_Base", "http://localhost:11434/v1")
 
     lm_studio_model = ConfigItem("LLM", "LmStudio_Model", "qwen2.5:7b")
-    lm_studio_api_key = ConfigItem("LLM", "LmStudio_API_Key", "lmstudio")
+    lm_studio_api_key = ConfigItem("LLM", "LmStudio_API_Key", "lmstudio", serializer=CredentialSerializer())
     lm_studio_api_base = ConfigItem(
         "LLM", "LmStudio_API_Base", "http://localhost:1234/v1"
     )
 
     gemini_model = ConfigItem("LLM", "Gemini_Model", "gemini-pro")
-    gemini_api_key = ConfigItem("LLM", "Gemini_API_Key", "")
+    gemini_api_key = ConfigItem("LLM", "Gemini_API_Key", "", serializer=CredentialSerializer())
     gemini_api_base = ConfigItem(
         "LLM",
         "Gemini_API_Base",
@@ -130,7 +131,7 @@ class Config(QConfig):
     )
 
     chatglm_model = ConfigItem("LLM", "ChatGLM_Model", "glm-4")
-    chatglm_api_key = ConfigItem("LLM", "ChatGLM_API_Key", "")
+    chatglm_api_key = ConfigItem("LLM", "ChatGLM_API_Key", "", serializer=CredentialSerializer())
     chatglm_api_base = ConfigItem(
         "LLM", "ChatGLM_API_Base", "https://open.bigmodel.cn/api/paas/v4"
     )
@@ -226,7 +227,7 @@ class Config(QConfig):
 
     # ------------------- Whisper API 配置 -------------------
     whisper_api_base = ConfigItem("WhisperAPI", "WhisperApiBase", "")
-    whisper_api_key = ConfigItem("WhisperAPI", "WhisperApiKey", "")
+    whisper_api_key = ConfigItem("WhisperAPI", "WhisperApiKey", "", serializer=CredentialSerializer())
     whisper_api_model = OptionsConfigItem("WhisperAPI", "WhisperApiModel", "")
     whisper_api_prompt = ConfigItem("WhisperAPI", "WhisperApiPrompt", "")
 
@@ -345,6 +346,8 @@ cfg = Config()
 cfg.themeMode.value = Theme.LIGHT
 cfg.themeColor.value = QColor("#3e63dd")
 qconfig.load(SETTINGS_PATH, cfg)
+# Persist only encrypted credential representations on Windows.
+cfg.save()
 
 # Adopt the new appearance once, then retain the user's subsequent theme choices.
 if cfg.get(cfg.appearanceVersion) < 5:

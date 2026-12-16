@@ -78,7 +78,7 @@ class VideoSynthesisInterface(QWidget):
         self.main_layout.addWidget(self.locations)
         footer = QHBoxLayout()
         footer.setSpacing(12)
-        self.status_label = label('选择视频和字幕', 'caption')
+        self.status_label = label('待导入', 'caption')
         self.progress_bar = ProgressBar(self)
         self.progress_bar.hide()
         self.synthesize_button = PrimaryPushButton(FIF.VIDEO, '导出视频', self)
@@ -166,7 +166,7 @@ class VideoSynthesisInterface(QWidget):
         ready = subtitle and (video or not cfg.need_video.value)
         self.synthesize_button.setEnabled(ready and not self._running)
         if not self._running and not self._locations_complete:
-            self.status_label.setText('准备导出' if ready and cfg.need_video.value else '已有字幕文件' if ready else '选择视频和字幕' if cfg.need_video.value else '选择字幕文件')
+            self.status_label.setText('准备导出' if ready and cfg.need_video.value else '已有字幕文件' if ready else '待导入')
 
     def refresh_locations(self, *args):
         if self._running or self._locations_complete:
@@ -281,6 +281,24 @@ class VideoSynthesisInterface(QWidget):
         self.locations.set_outputs([result], completed=True, note='' if task.synthesis_config.need_video else '已保留字幕文件；本次未生成视频。')
         self._result_path = result if task.synthesis_config.need_video else None
         self.play_result_button.setEnabled(bool(self._result_path and Path(self._result_path).is_file()))
+        if self._result_path and task.video_path:
+            try:
+                from videocaptioner.core.data.session import current_user
+
+                user = current_user()
+                project_id = user.resolve_project(task.video_path) if user else None
+                if project_id:
+                    user.add_output_video(project_id, self._result_path)
+            except Exception as error:
+                from videocaptioner.core.data.common import DataError
+
+                if isinstance(error, DataError):
+                    InfoBar.warning(
+                        "项目同步失败",
+                        str(error),
+                        parent=self,
+                        duration=5000,
+                    )
         self.status_label.setText("软字幕视频已保存 · 播放时可切换字幕" if task.synthesis_config.need_video and task.synthesis_config.soft_subtitle else ("视频已保存" if task.synthesis_config.need_video else "字幕已就绪"))
         self.finished.emit()
 

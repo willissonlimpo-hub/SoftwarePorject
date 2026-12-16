@@ -23,6 +23,8 @@ class TranscriptThread(QThread):
     def __init__(self, task: TranscribeTask):
         super().__init__()
         self.task = task
+        from videocaptioner.core.data.session import register_task
+        register_task(task, "transcribe")
 
     def run(self):
         with measure_operation("transcribe", task_id=self.task.task_id,
@@ -39,10 +41,12 @@ class TranscriptThread(QThread):
                     operation["outcome"] = "skipped"
                     operation["note"] = "复用已下载字幕"
                     operation["output_path"] = self.task.output_path
+                    operation["output_paths"] = transcription_outputs(self.task)
                     return
 
                 self._perform_transcription()
                 operation["output_path"] = self.task.output_path
+                operation["output_paths"] = transcription_outputs(self.task)
 
             except Exception as e:
                 operation["error"] = str(e)

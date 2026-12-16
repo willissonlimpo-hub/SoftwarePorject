@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="tile" x1="118" y1="88" x2="916" y2="946" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#73dcff"/>
+      <stop offset="0.28" stop-color="#559af7"/>
+      <stop offset="0.55" stop-color="#526bea"/>
+      <stop offset="0.8" stop-color="#8559df"/>
+      <stop offset="1" stop-color="#c568da"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="180" y1="110" x2="710" y2="710" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0.05"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="bubble" x1="310" y1="300" x2="710" y2="720" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.30"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.14"/>
+    </linearGradient>
+    <linearGradient id="bars" x1="512" y1="384" x2="512" y2="632" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#f5f7ff"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="46" y="46" width="932" height="932" rx="222" fill="url(#tile)"/>
+  <rect x="46" y="46" width="932" height="932" rx="222" fill="url(#shine)"/>
+  <rect x="49" y="49" width="926" height="926" rx="219" fill="none"
+        stroke="#ffffff" stroke-opacity="0.30" stroke-width="5"/>
+
+  <!-- Rear tilted speech bubble -->
+  <g transform="rotate(-11 488 414)">
+    <path d="M281 232H637Q716 232 716 311V493Q716 572 637 572H400L294 668Q284 676 284 661V572H281Q199 572 199 493V311Q199 232 281 232Z"
+          fill="#ffffff" fill-opacity="0.055"
+          stroke="#ffffff" stroke-opacity="0.46" stroke-width="12" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Front speech bubble -->
+  <path d="M309 283H720Q805 283 805 368V594Q805 680 720 683L410 698L300 790Q283 802 283 783L290 690Q220 674 220 594V368Q220 283 309 283Z"
+        fill="url(#bubble)"
+        stroke="#ffffff" stroke-opacity="0.83" stroke-width="15" stroke-linejoin="round"/>
+  <path d="M309 300H720Q787 300 787 368V594Q787 655 718 666L397 682L299 766V690Q238 669 238 594V368Q238 300 309 300Z"
+        fill="none" stroke="#ffffff" stroke-opacity="0.24" stroke-width="7"/>
+
+  <!-- Audio waveform -->
+  <g fill="url(#bars)">
+    <rect x="321" y="453" width="36" height="94" rx="18"/>
+    <rect x="407" y="413" width="36" height="182" rx="18"/>
+    <rect x="494" y="379" width="37" height="255" rx="18.5"/>
+    <rect x="581" y="426" width="36" height="158" rx="18"/>
+    <rect x="668" y="459" width="36" height="90" rx="18"/>
+  </g>
+
+  <!-- Four-point sparkle -->
+  <path d="M800 125C805 163 830 188 868 193C830 198 805 224 800 261C795 224 770 198 732 193C770 188 795 163 800 125Z"
+        fill="#ffffff" fill-opacity="0.96"/>
+</svg>

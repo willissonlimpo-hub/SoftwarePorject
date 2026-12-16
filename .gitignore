@@ -47,3 +47,10 @@ docs/.vitepress/dist/
 .claude/
 CLAUDE.md
 videocaptioner/_version.py
+
+# Local build/runtime artifacts
+/CodexSetup.exe
+/Microsoft.Services.Store.winmd
+/local-changes-backup.patch
+/artifacts/
+/tmp*.png
