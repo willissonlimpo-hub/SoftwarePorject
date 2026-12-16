@@ -1,13 +1,12 @@
 import atexit
 import os
 import shutil
-from functools import lru_cache
+from functools import cached_property
 from pathlib import Path
 
 import psutil
-from PyQt5.QtCore import QRectF, QSize, Qt, QThread, QTimer
-from PyQt5.QtGui import QColor, QIcon, QKeySequence, QPainter, QPixmap
-from PyQt5.QtSvg import QSvgRenderer
+from PyQt5.QtCore import QSize, Qt, QThread, QTimer
+from PyQt5.QtGui import QColor, QKeySequence
 from PyQt5.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -22,9 +21,10 @@ from qfluentwidgets import FluentIcon as FIF
 from qfluentwidgets import InfoBar, InfoBarPosition, qconfig, setThemeColor
 from qframelesswindow import FramelessMainWindow, StandardTitleBar
 
-from videocaptioner.config import APP_DISPLAY_NAME, ASSETS_PATH
+from videocaptioner.config import APP_DISPLAY_NAME
 from videocaptioner.core.constant import INFOBAR_DURATION_FOREVER
 from videocaptioner.core.data.session import current_user
+from videocaptioner.ui.common.branding import application_icon, render_logo_pixmap as _render_logo_pixmap
 from videocaptioner.ui.common.studio_theme import (
     GlassBackdrop,
     GlassPanel,
@@ -44,44 +44,14 @@ from videocaptioner.ui.view.account_interface import (
     handle_service_errors,
     notify,
 )
-from videocaptioner.ui.view.batch_process_interface import BatchProcessInterface
 from videocaptioner.ui.view.home_interface import HomeInterface
-from videocaptioner.ui.view.llm_logs_interface import LLMLogsInterface
-from videocaptioner.ui.view.setting_interface import SettingInterface
-from videocaptioner.ui.view.subtitle_style_interface import SubtitleStyleInterface
-
-
-def _render_logo_pixmap(size, pixel_ratio=1.0):
-    """Render the vector mark at physical resolution so small UI icons stay sharp."""
-    side = max(1, round(size * max(1.0, pixel_ratio)))
-    pixmap = QPixmap(side, side)
-    pixmap.fill(Qt.transparent)
-    painter = QPainter(pixmap)
-    painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-    renderer = QSvgRenderer(str(ASSETS_PATH / "logo.svg"))
-    if renderer.isValid():
-        renderer.render(painter, QRectF(0, 0, side, side))
-    else:
-        fallback = QPixmap(str(ASSETS_PATH / "logo.png"))
-        painter.drawPixmap(QRectF(0, 0, side, side), fallback, QRectF(fallback.rect()))
-    painter.end()
-    pixmap.setDevicePixelRatio(max(1.0, pixel_ratio))
-    return pixmap
-
-
-@lru_cache(maxsize=1)
-def _application_icon():
-    icon = QIcon()
-    for size in (16, 20, 24, 32, 40, 48, 64, 128, 256):
-        icon.addPixmap(_render_logo_pixmap(size))
-    return icon
 
 
 class MainWindow(FramelessMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle(APP_DISPLAY_NAME)
-        self.setWindowIcon(_application_icon())
+        self.setWindowIcon(application_icon())
         self.resize(1240, 860)
         self.setMinimumSize(1080, 760)
         initialize_fonts()
@@ -97,14 +67,6 @@ class MainWindow(FramelessMainWindow):
         self._build_shell()
 
         self.homeInterface = HomeInterface(self)
-        self.settingInterface = SettingInterface(self)
-        self.subtitleStyleInterface = SubtitleStyleInterface(self)
-        self.batchProcessInterface = BatchProcessInterface(self)
-        self.llmLogsInterface = LLMLogsInterface(self)
-        self.projectsInterface = ProjectsInterface(self)
-        self.accountInterface = AccountInterface(self)
-        self.projectsInterface.openRequested.connect(self.open_project)
-        self.accountInterface.logoutRequested.connect(self.logout)
         self.settings_restored = False
         self.logout_requested = False
         self.initNavigation()
@@ -126,7 +88,6 @@ class MainWindow(FramelessMainWindow):
                 item.valueChanged.connect(lambda *args: self.preferences_timer.start())
         self._saved_preferences=self._preference_values()
         self.update_account_name()
-        polish_controls(self)
         self.apply_theme()
         qconfig.themeChangedFinished.connect(self.apply_theme)
         qconfig.themeColorChanged.connect(self.apply_theme)
@@ -192,35 +153,57 @@ class MainWindow(FramelessMainWindow):
         content_layout.addWidget(self.stackedWidget, 1)
         layout.addWidget(content, 1)
 
-    def initNavigation(self):
-        self._add_navigation(
-            self.homeInterface,
-            FIF.HOME,
-            "字幕工作台",
-            "导入、转录、编辑与合成，在一个工作空间完成。",
-        )
-        self._add_navigation(
-            self.batchProcessInterface,
-            FIF.VIDEO,
-            "批量处理",
-            "将多个媒体文件加入队列，统一安排处理。",
-        )
-        self._add_navigation(
-            self.subtitleStyleInterface,
-            FIF.FONT,
-            "字幕样式",
-            "调整字体、配色与排布，实时预览字幕效果。",
-        )
-        self._add_navigation(
-            self.llmLogsInterface, FIF.HISTORY, "运行记录", "查看各功能耗时、模型用量与请求详情。"
-        )
-        self._add_navigation(self.projectsInterface, FIF.FOLDER, "我的项目", "继续编辑与查找处理文件。")
-        self.sidebar_layout.addStretch(1)
-        self._add_navigation(self.accountInterface, FIF.PEOPLE, "账户与数据", "个人资料、账户密码与数据备份。")
-        self._add_navigation(
-            self.settingInterface, FIF.SETTING, "偏好设置", "管理识别模型、翻译服务与输出选项。"
-        )
+    def _attach_page(self, page):
+        self.stackedWidget.addWidget(page)
+        polish_controls(page)
+        return page
 
+    @cached_property
+    def batchProcessInterface(self):
+        from videocaptioner.ui.view.batch_process_interface import BatchProcessInterface
+
+        return self._attach_page(BatchProcessInterface(self))
+
+    @cached_property
+    def subtitleStyleInterface(self):
+        from videocaptioner.ui.view.subtitle_style_interface import SubtitleStyleInterface
+
+        return self._attach_page(SubtitleStyleInterface(self))
+
+    @cached_property
+    def settingInterface(self):
+        from videocaptioner.ui.view.setting_interface import SettingInterface
+
+        return self._attach_page(SettingInterface(self))
+
+    @cached_property
+    def llmLogsInterface(self):
+        from videocaptioner.ui.view.llm_logs_interface import LLMLogsInterface
+
+        return self._attach_page(LLMLogsInterface(self))
+
+    @cached_property
+    def projectsInterface(self):
+        page = ProjectsInterface(self)
+        page.openRequested.connect(self.open_project)
+        return self._attach_page(page)
+
+    @cached_property
+    def accountInterface(self):
+        page = AccountInterface(self)
+        page.logoutRequested.connect(self.logout)
+        return self._attach_page(page)
+
+    def initNavigation(self):
+        self.stackedWidget.addWidget(self.homeInterface)
+        self._add_navigation("homeInterface", FIF.HOME, "字幕工作台")
+        self._add_navigation("batchProcessInterface", FIF.VIDEO, "批量处理")
+        self._add_navigation("subtitleStyleInterface", FIF.FONT, "字幕样式")
+        self._add_navigation("llmLogsInterface", FIF.HISTORY, "运行记录")
+        self._add_navigation("projectsInterface", FIF.FOLDER, "我的项目")
+        self.sidebar_layout.addStretch(1)
+        self._add_navigation("accountInterface", FIF.PEOPLE, "账户与数据")
+        self._add_navigation("settingInterface", FIF.SETTING, "偏好设置")
         self.switchTo(self.homeInterface)
 
         for index in range(4):
@@ -231,8 +214,7 @@ class MainWindow(FramelessMainWindow):
             lambda: self.switchTo(self.settingInterface)
         )
 
-    def _add_navigation(self, page, icon, title, description):
-        self.stackedWidget.addWidget(page)
+    def _add_navigation(self, name, icon, title):
         button = QToolButton(self.sidebar)
         button.setProperty("studioNav", True)
         button.setText("  " + title)
@@ -244,9 +226,17 @@ class MainWindow(FramelessMainWindow):
         button.setCheckable(True)
         button.setCursor(Qt.PointingHandCursor)
         self.nav_group.addButton(button)
-        button.clicked.connect(lambda: self.switchTo(page))
+        button.clicked.connect(lambda: self._open_page(name))
         self.sidebar_layout.addWidget(button)
-        self.nav_items.append((page, button, icon, title, description))
+        self.nav_items.append((name, button, icon, title))
+
+    @handle_service_errors
+    def _open_page(self, name):
+        try:
+            self.switchTo(getattr(self, name))
+        except Exception:
+            self.switchTo(self.stackedWidget.currentWidget())
+            raise
 
     def switchTo(self, interface):
         current = self.stackedWidget.currentWidget()
@@ -254,10 +244,10 @@ class MainWindow(FramelessMainWindow):
             for message in current.findChildren(InfoBar):
                 message.close()
         self.stackedWidget.setCurrentWidget(interface)
-        for page, button, icon, title, description in self.nav_items:
-            if page is interface:
+        for name, button, icon, title in self.nav_items:
+            if vars(self).get(name) is interface:
                 button.setChecked(True)
-                self.page_title.setText("工作台" if page is self.homeInterface else title)
+                self.page_title.setText("工作台" if interface is self.homeInterface else title)
         self._refresh_icons()
 
     def show_import(self):
@@ -268,7 +258,7 @@ class MainWindow(FramelessMainWindow):
         self.homeInterface.stackedWidget.setCurrentIndex(index)
 
     def _refresh_icons(self):
-        for page, button, icon, title, description in self.nav_items:
+        for name, button, icon, title in self.nav_items:
             button._studio_icon = icon
             button.setIcon(studio_icon(icon, size=28, selected=button.isChecked(), widget=button))
 
@@ -312,22 +302,25 @@ class MainWindow(FramelessMainWindow):
             if not confirm(self,'未同步的更改',f'{error} 未同步的修改将丢失，仍要退出吗？'):
                 event.ignore()
                 return
-        batch = self.batchProcessInterface.batch_thread
-        batch.is_running = False
-        batch.wait(1000)
+        if "batchProcessInterface" in vars(self):
+            batch = self.batchProcessInterface.batch_thread
+            batch.is_running = False
+            batch.wait(1000)
         super().closeEvent(event)
         QApplication.quit()
 
     def has_active_tasks(self):
-        batch = self.batchProcessInterface.batch_thread
-        if not batch.task_queue.empty():
-            return True
-        for thread in list(batch.threads):
-            try:
-                if thread.isRunning():
-                    return True
-            except RuntimeError:
-                pass
+        batch = None
+        if "batchProcessInterface" in vars(self):
+            batch = self.batchProcessInterface.batch_thread
+            if not batch.task_queue.empty():
+                return True
+            for thread in list(batch.threads):
+                try:
+                    if thread.isRunning():
+                        return True
+                except RuntimeError:
+                    pass
         for widget in [self, *self.findChildren(QWidget)]:
             for value in vars(widget).values():
                 if isinstance(value, QThread) and value is not batch:

@@ -3,7 +3,6 @@ import re
 from pathlib import Path
 
 import requests
-import yt_dlp
 from PyQt5.QtCore import QThread, pyqtSignal
 
 from videocaptioner.config import APPDATA_PATH
@@ -138,6 +137,8 @@ class VideoDownloadThread(QThread):
         if cookiefile_path.exists():
             logger.info(f"使用cookiefile: {cookiefile_path}")
             initial_ydl_opts["cookiefile"] = str(cookiefile_path)
+
+        import yt_dlp
 
         with yt_dlp.YoutubeDL(initial_ydl_opts) as ydl:
             # 提取视频信息（不下载）

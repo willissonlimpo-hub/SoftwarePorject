@@ -78,7 +78,7 @@ class VideoSynthesisInterface(QWidget):
         self.main_layout.addWidget(self.locations)
         footer = QHBoxLayout()
         footer.setSpacing(12)
-        self.status_label = label('选择视频和字幕', 'caption')
+        self.status_label = label('待导入', 'caption')
         self.progress_bar = ProgressBar(self)
         self.progress_bar.hide()
         self.synthesize_button = PrimaryPushButton(FIF.VIDEO, '导出视频', self)
@@ -166,7 +166,7 @@ class VideoSynthesisInterface(QWidget):
         ready = subtitle and (video or not cfg.need_video.value)
         self.synthesize_button.setEnabled(ready and not self._running)
         if not self._running and not self._locations_complete:
-            self.status_label.setText('准备导出' if ready and cfg.need_video.value else '已有字幕文件' if ready else '选择视频和字幕' if cfg.need_video.value else '选择字幕文件')
+            self.status_label.setText('准备导出' if ready and cfg.need_video.value else '已有字幕文件' if ready else '待导入')
 
     def refresh_locations(self, *args):
         if self._running or self._locations_complete:

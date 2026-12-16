@@ -34,6 +34,13 @@ def qapp():
 
 @pytest.fixture
 def scene(qapp):
+    # Release widgets from previous tests before Fluent iterates its weak style registry.
+    import gc
+
+    from PyQt5.QtCore import QCoreApplication, QEvent
+
+    gc.collect()
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
     setTheme(Theme.LIGHT, save=False)
     initialize_fonts()
     root = GlassBackdrop()

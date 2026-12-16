@@ -4,8 +4,9 @@ import json
 from functools import wraps
 from pathlib import Path
 
-from PyQt5.QtCore import Qt, QThread, QTimer, QUrl, pyqtSignal
-from PyQt5.QtGui import QDesktopServices
+from PIL import ImageFilter
+from PyQt5.QtCore import QRectF, QSize, Qt, QThread, QTimer, QUrl, pyqtSignal
+from PyQt5.QtGui import QColor, QDesktopServices, QPainter
 from PyQt5.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -13,12 +14,15 @@ from PyQt5.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QInputDialog,
+    QLayout,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 from PyQt5.QtWidgets import QTableWidgetItem as TableWidgetItem
 from qfluentwidgets import (
     ComboBox,
+    FluentIcon,
     InfoBar,
     LineEdit,
     MessageBox,
@@ -27,17 +31,22 @@ from qfluentwidgets import (
     PrimaryPushButton,
     PushButton,
     TableWidget,
+    isDarkTheme,
 )
 
 from videocaptioner.core.data.common import DataError
 from videocaptioner.core.data.session import current_user
+from videocaptioner.ui.common.atrium_material import backdrop_image, continuous_rect, to_pillow, to_qimage
+from videocaptioner.ui.common.branding import application_icon, render_logo_pixmap
 from videocaptioner.ui.common.studio_theme import (
     GlassBackdrop,
     GlassPanel,
+    colors,
     label,
     polish_controls,
     polish_dialog,
     shell_styles,
+    studio_icon,
 )
 
 
@@ -92,12 +101,33 @@ def confirm(parent, title, text):
     return bool(dialog.exec())
 
 
-def page_layout(page, title, description):
+def page_layout(page):
     layout = QVBoxLayout(page)
     layout.setContentsMargins(24, 16, 24, 24)
     layout.setSpacing(16)
-    layout.addWidget(label(description, "muted"))
     return layout
+
+
+class LoginBackdrop(GlassBackdrop):
+    def _prepare_images(self):
+        key = (self.width(), self.height(), isDarkTheme())
+        if self._material_key == key or min(key[:2]) <= 0:
+            return
+        # Soften the full-size workspace ribbons on the compact sign-in surface.
+        image = backdrop_image(*key).copy()
+        painter = QPainter(image)
+        painter.fillRect(image.rect(), QColor(16, 23, 44, 108) if key[2] else QColor(241, 246, 255, 114))
+        painter.end()
+        self._source = to_pillow(image).filter(ImageFilter.GaussianBlur(28))
+        self._wallpaper = self._material = to_qimage(self._source)
+        self._material_key = key
+
+    def paintEvent(self, event):
+        self._prepare_images()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setClipPath(continuous_rect(QRectF(self.rect()), 32))
+        painter.drawImage(0, 0, self._wallpaper)
 
 
 class LoginDialog(QDialog):
@@ -109,73 +139,125 @@ class LoginDialog(QDialog):
         self.recovering = False
         self.worker = None
         self.setWindowTitle("智幕 · 登录")
-        self.resize(540, 620)
-        self.setMinimumSize(500, 580)
+        self.setWindowIcon(application_icon())
+        self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint | Qt.WindowMinimizeButtonHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        backdrop = GlassBackdrop(self)
+        outer.setSizeConstraint(QLayout.SetFixedSize)
+        backdrop = LoginBackdrop(self)
+        backdrop.setFixedWidth(432)
         outer.addWidget(backdrop)
         surround = QVBoxLayout(backdrop)
-        surround.setContentsMargins(38, 36, 38, 36)
-        surround.setSpacing(20)
-        surround.addWidget(label("智幕", "pageTitle"))
-        surround.addWidget(label("登录后继续你的字幕项目", "muted"))
-        panel = GlassPanel(backdrop)
-        form = QVBoxLayout(panel)
-        form.setContentsMargins(28, 26, 28, 26)
-        form.setSpacing(14)
-        self.title = label("登录账户", "section")
-        form.addWidget(self.title)
-        self.username = LineEdit(self)
-        self.username.setPlaceholderText("用户名")
-        self.username.setAccessibleName("用户名")
-        self.username.setMaxLength(32)
-        self.password = PasswordLineEdit(self)
-        self.password.setPlaceholderText("密码")
-        self.password.setAccessibleName("密码")
-        self.password.setMaxLength(128)
-        self.confirmation = PasswordLineEdit(self)
-        self.confirmation.setPlaceholderText("确认密码（至少 8 位）")
-        self.confirmation.setAccessibleName("确认密码")
-        self.confirmation.setMaxLength(128)
-        self.code = PasswordLineEdit(self)
-        self.code.setPlaceholderText("注册时保存的一次性恢复码")
-        self.code.setAccessibleName("一次性恢复码")
-        self.code.setMaxLength(128)
-        self.code.hide()
-        for field in (self.username, self.code, self.password, self.confirmation):
-            field.setMinimumHeight(44)
-            form.addWidget(field)
-            field.returnPressed.connect(self.submit)
-        self.confirmation.hide()
-        self.error = label("", "muted")
-        form.addWidget(self.error)
-        self.submit_button = PrimaryPushButton("登录", self)
-        self.submit_button.setMinimumHeight(44)
-        self.submit_button.clicked.connect(self.submit)
-        form.addWidget(self.submit_button)
-        self.switch_button = PushButton("没有账户？创建账户", self)
-        self.switch_button.setMinimumHeight(40)
-        self.switch_button.clicked.connect(self.toggle_mode)
-        row = QHBoxLayout()
-        row.setSpacing(12)
-        self.forgot_button = PushButton("找回密码", self)
-        self.forgot_button.setMinimumHeight(40)
-        self.forgot_button.clicked.connect(lambda: self.set_mode("recover"))
-        row.addWidget(self.switch_button, 2)
-        row.addWidget(self.forgot_button, 1)
-        form.addLayout(row)
-        self.receipt = LineEdit(self)
-        self.receipt.setReadOnly(True)
-        self.receipt.setMinimumHeight(44)
-        self.receipt.hide()
-        form.insertWidget(1, self.receipt)
+        surround.setContentsMargins(20, 12, 20, 20)
+        surround.setSpacing(10)
+        header = QHBoxLayout()
+        header.setSpacing(4)
+        header.addStretch()
+        self.minimize_button = self._window_button(FluentIcon.REMOVE, "最小化", self.showMinimized)
+        self.close_button = self._window_button(FluentIcon.CLOSE, "关闭", self.close)
+        header.addWidget(self.minimize_button)
+        header.addWidget(self.close_button)
+        surround.addLayout(header)
+
+        panel = GlassPanel(backdrop, radius=28)
         surround.addWidget(panel)
-        surround.addWidget(label("账户、项目和字幕草稿由服务器保存。", "muted"))
-        surround.addStretch(1)
+        form = QVBoxLayout(panel)
+        form.setContentsMargins(30, 24, 30, 20)
+        form.setSpacing(14)
+        mark = label("")
+        mark.setPixmap(render_logo_pixmap(76, self.devicePixelRatioF()))
+        mark.setFixedSize(76, 76)
+        form.addWidget(mark, 0, Qt.AlignHCenter)
+        self.title = label("智幕", "brand")
+        self.title.setAlignment(Qt.AlignCenter)
+        self.title.setWordWrap(False)
+        form.addWidget(self.title)
+        form.addSpacing(4)
+        self.username = LineEdit(panel)
+        self.code = PasswordLineEdit(panel)
+        self.password = PasswordLineEdit(panel)
+        self.confirmation = PasswordLineEdit(panel)
+        for field, name in (
+            (self.username, "用户名"),
+            (self.code, "一次性恢复码"),
+            (self.password, "密码"),
+            (self.confirmation, "确认密码"),
+        ):
+            field.setPlaceholderText(name)
+            field.setAccessibleName(name)
+            field.setMaxLength(32 if field is self.username else 128)
+            form.addWidget(field)
+        self.code.hide()
+        self.confirmation.hide()
+        self.receipt = LineEdit(panel)
+        self.receipt.setAccessibleName("一次性恢复码")
+        self.receipt.setReadOnly(True)
+        self.receipt.hide()
+        form.addWidget(self.receipt)
+        self.error = label("", "muted")
+        self.error.setAlignment(Qt.AlignCenter)
+        self.error.hide()
+        form.addWidget(self.error)
+        self.submit_button = PrimaryPushButton("登录", panel)
+        self.submit_button.setDefault(True)
+        self.submit_button.clicked.connect(self.submit)
+        form.addSpacing(2)
+        form.addWidget(self.submit_button)
+        self.switch_button = QToolButton(panel)
+        self.switch_button.setText("注册账户")
+        self.switch_button.clicked.connect(self.toggle_mode)
+        self.forgot_button = QToolButton(panel)
+        self.forgot_button.setText("找回密码")
+        self.forgot_button.clicked.connect(lambda: self.set_mode("recover"))
+        row = QHBoxLayout()
+        for button in (self.switch_button, self.forgot_button):
+            button.setObjectName("loginLink")
+            button.setFixedSize(84, 32)
+            button.setCursor(Qt.PointingHandCursor)
+        row.addWidget(self.switch_button)
+        row.addStretch()
+        row.addWidget(self.forgot_button)
+        form.addLayout(row)
         self.setStyleSheet(shell_styles())
         polish_controls(self)
+        for field in (self.username, self.password, self.confirmation, self.code, self.receipt):
+            field.setStyleSheet(field.styleSheet() + "QLineEdit { min-height: 44px; max-height: 44px; }")
+        self.submit_button.setFixedHeight(46)
+        c = colors()
+        for button in (self.switch_button, self.forgot_button, self.minimize_button, self.close_button):
+            button.setStyleSheet(f"""
+                QToolButton#{button.objectName()} {{ background: transparent; border: none;
+                    border-radius: 16px; color: {c['text']}; font-size: 13px; }}
+                QToolButton#{button.objectName()}:hover {{ background: {c['hover']}; }}
+                QToolButton#{button.objectName()}:pressed {{ background: {c['pressed']}; }}
+                QToolButton#{button.objectName()}:focus {{ border: 1px solid {c['focus']}; }}
+            """)
         self.username.setFocus()
+
+    def _window_button(self, icon, name, callback):
+        button = QToolButton(self)
+        button.setObjectName("windowAction")
+        button.setFixedSize(32, 32)
+        button.setIcon(studio_icon(icon, 18))
+        button.setIconSize(QSize(18, 18))
+        button.setAccessibleName(name)
+        button.setToolTip(name)
+        button.setFocusPolicy(Qt.NoFocus)
+        button.setCursor(Qt.PointingHandCursor)
+        button.clicked.connect(callback)
+        return button
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton and self.windowHandle():
+            if self.windowHandle().startSystemMove():
+                event.accept()
+                return
+        super().mousePressEvent(event)
+
+    def _show_error(self, message):
+        self.error.setText(message)
+        self.error.setVisible(bool(message))
 
     def toggle_mode(self):
         self.set_mode("login" if self.registering or self.recovering else "register")
@@ -184,25 +266,29 @@ class LoginDialog(QDialog):
         self.registering = mode == "register"
         self.recovering = mode == "recover"
         self.title.setText(
-            {"register": "创建账户", "login": "登录账户", "recover": "找回密码"}[mode]
+            {"register": "创建账户", "login": "智幕", "recover": "找回密码"}[mode]
         )
         self.code.setVisible(self.recovering)
         self.confirmation.setVisible(mode != "login")
-        self.password.setPlaceholderText("新密码（至少 8 位）" if self.recovering else "密码")
+        self.password.setPlaceholderText(
+            "新密码（至少 8 位）" if self.recovering else "密码（至少 8 位）" if self.registering else "密码"
+        )
         self.submit_button.setText(
             {"register": "创建并登录", "login": "登录", "recover": "重置密码并登录"}[mode]
         )
-        self.switch_button.setText("返回登录" if mode != "login" else "没有账户？创建账户")
+        self.switch_button.setText("返回登录" if mode != "login" else "注册账户")
         self.forgot_button.setVisible(mode == "login")
-        for field in (self.code, self.password, self.confirmation, self.error):
+        self._show_error("")
+        for field in (self.code, self.password, self.confirmation):
             field.clear()
+        self.username.setFocus()
 
     def submit(self):
         if self.user and self.receipt.isVisible():
             self.receipt.clear()
             self.accept()
             return
-        if self.worker and self.worker.isRunning():
+        if not self.submit_button.isEnabled():
             return
         username, password, confirmation = (
             self.username.text(),
@@ -210,13 +296,13 @@ class LoginDialog(QDialog):
             self.confirmation.text(),
         )
         if not username.strip() or not password:
-            self.error.setText("请输入用户名和密码。")
+            self._show_error("请输入用户名和密码")
             return
         self.submit_button.setEnabled(False)
         self.switch_button.setEnabled(False)
         self.forgot_button.setEnabled(False)
         self.submit_button.setText("正在处理…")
-        self.error.clear()
+        self._show_error("")
         code = self.code.text().strip()
         registering, recovering = self.registering, self.recovering
 
@@ -229,7 +315,7 @@ class LoginDialog(QDialog):
 
         self.worker = Worker(action, self)
         self.worker.succeeded.connect(self._success)
-        self.worker.failed.connect(self.error.setText)
+        self.worker.failed.connect(self._show_error)
         self.worker.finished.connect(self._finished)
         self.worker.start()
 
@@ -258,25 +344,24 @@ class LoginDialog(QDialog):
                 self.forgot_button,
             ):
                 control.hide()
-            self.title.setText("保存一次性恢复码")
-            self.error.setText("忘记密码时需要此码，仅显示一次。")
+            self.title.setText("一次性恢复码")
+            self.receipt.setToolTip("仅显示一次，用于找回密码")
             self.receipt.setText(self.user.recovery_code)
             self.user.recovery_code = None
             self.receipt.show()
+            self.receipt.setFocus()
             self.receipt.selectAll()
-            self.submit_button.setText("我已保存，进入工作台")
+            self.submit_button.setText("已保存，进入工作台")
         elif self.user:
             self.accept()
 
     def reject(self):
-        if self.user and self.receipt.isVisible():
-            return
-        if self.worker and self.worker.isRunning():
+        if not self.submit_button.isEnabled():
             return
         super().reject()
 
     def closeEvent(self, event):
-        if self.worker and self.worker.isRunning():
+        if not self.submit_button.isEnabled():
             event.ignore()
         else:
             super().closeEvent(event)
@@ -307,7 +392,7 @@ class ProjectsInterface(QWidget):
         super().__init__(parent)
         self.setObjectName("projectsInterface")
         self.rows = []
-        self.main_layout = page_layout(self, "我的项目", "继续字幕编辑，查看输入文件与处理结果。")
+        self.main_layout = page_layout(self)
         tools = QHBoxLayout()
         tools.setSpacing(12)
         self.search = LineEdit(self)
@@ -368,9 +453,8 @@ class ProjectsInterface(QWidget):
             button.clicked.connect(callback)
             output.addWidget(button)
         self.main_layout.addLayout(output)
-        self.empty = label("暂无项目，导入媒体或执行任务后会自动记录。", "muted")
+        self.empty = label("暂无项目", "muted")
         self.main_layout.addWidget(self.empty)
-        self.refresh()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -474,7 +558,7 @@ class ProjectsInterface(QWidget):
         table.setMinimumHeight(240)
         dialog.viewLayout.addWidget(table)
         if not tasks:
-            dialog.viewLayout.addWidget(label("此项目还没有执行处理任务。", "muted"))
+            dialog.viewLayout.addWidget(label("暂无任务", "muted"))
         dialog.yesButton.setText("关闭")
         dialog.cancelButton.hide()
         polish_dialog(dialog)
@@ -555,7 +639,7 @@ class AccountInterface(QWidget):
         super().__init__(parent)
         self.setObjectName("accountInterface")
         self.worker = None
-        layout = page_layout(self, "账户与数据", "管理个人资料、账户安全与数据备份。")
+        layout = page_layout(self)
         profile = current_user().profile()
         panel = GlassPanel(self)
         form = QVBoxLayout(panel)
@@ -604,12 +688,6 @@ class AccountInterface(QWidget):
         data_layout.setContentsMargins(24, 20, 24, 20)
         data_layout.setSpacing(12)
         data_layout.addWidget(label("数据管理", "section"))
-        data_layout.addWidget(
-            label(
-                "备份包含项目、字幕版本、运行记录与常用设置；不包含密码、API 密钥及媒体文件。",
-                "muted",
-            )
-        )
         row = QHBoxLayout()
         row.setSpacing(12)
         self.data_buttons = []
@@ -620,13 +698,15 @@ class AccountInterface(QWidget):
         ]:
             button = PushButton(text, self)
             button.clicked.connect(action)
+            if action == self.backup:
+                button.setToolTip("含项目、字幕版本、运行记录与设置，不含密码、API 密钥及媒体文件")
             row.addWidget(button)
             self.data_buttons.append(button)
         row.addStretch()
         data_layout.addLayout(row)
         layout.addWidget(data_panel)
         row = QHBoxLayout()
-        row.addWidget(label("项目和草稿保存在服务器，媒体文件保留在原位置。", "muted"), 1)
+        row.addStretch()
         self.logout_button = PushButton("退出登录", self)
         self.logout_button.clicked.connect(self.logout)
         row.addWidget(self.logout_button)

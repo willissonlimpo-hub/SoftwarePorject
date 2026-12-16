@@ -50,7 +50,11 @@ from videocaptioner.ui.view.account_interface import LoginDialog
 login = LoginDialog(api)
 login.show()
 QTest.qWait(300)
-login.toggle_mode()
+assert login.windowFlags() & Qt.FramelessWindowHint
+QTest.keyClick(login.username, Qt.Key_Return)
+assert login.error.isVisible() and login.worker is None
+login.switch_button.click()
+assert login.confirmation.isVisible() and not login.error.isVisible()
 login.username.setText("界面测试")
 login.password.setText("Test-password-2026")
 login.confirmation.setText("Test-password-2026")
@@ -84,7 +88,7 @@ login = LoginDialog(api)
 login.show()
 login.username.setText("界面测试")
 login.password.setText("Test-reset-password")
-login.submit_button.click()
+QTest.keyClick(login.password, Qt.Key_Return)
 for _ in range(100):
     QTest.qWait(100)
     if login.user and not login.worker.isRunning():
@@ -101,6 +105,10 @@ window = MainWindow()
 window.show()
 QTest.qWait(1000)
 assert window.isVisible()
+assert window.stackedWidget.count() == 1
+assert not window.has_active_tasks()
+assert window.stackedWidget.count() == 1
+assert not {"openai", "yt_dlp", "modelscope"}.intersection(sys.modules)
 print("MAIN_WINDOW_OK", flush=True)
 from videocaptioner.config import SETTINGS_PATH
 from videocaptioner.ui.common.config import cfg
@@ -171,6 +179,16 @@ login.user.restore(backup)
 assert (len(login.user.versions(project_id)), len(login.user.events())) == once
 print("RESTORE_IDEMPOTENT_OK", flush=True)
 
+# Each navigation action must open the right page and reuse it on return.
+for name, button, _, title in window.nav_items:
+    button.click()
+    QTest.qWait(100)
+    assert window.stackedWidget.currentWidget() is getattr(window, name), title
+    assert button.isChecked(), title
+    assert window.page_title.text() == ("工作台" if name == "homeInterface" else title)
+window.show_import()
+assert window.stackedWidget.count() == len(window.nav_items)
+print("ALL_NAVIGATION_OK", flush=True)
 window.flush_user_data()
 assert not list(data.rglob("*.sqlite3"))
 assert not list(data.rglob("llm_requests.jsonl"))

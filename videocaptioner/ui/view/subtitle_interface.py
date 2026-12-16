@@ -321,7 +321,7 @@ class SubtitleInterface(QWidget):
 
         self.model = SubtitleTableModel("")
         self.subtitle_table.setModel(self.model)
-        self.empty_state = EmptyTableState(self.subtitle_table, "还没有字幕", "点击上方「导入字幕」，或将字幕文件拖入此处")
+        self.empty_state = EmptyTableState(self.subtitle_table, "暂无字幕", "点击上方「导入字幕」，或将字幕文件拖入此处")
 
         # 表格基础设置
         self.subtitle_table.setBorderVisible(True)
@@ -393,7 +393,7 @@ class SubtitleInterface(QWidget):
 
     def _setup_bottom_layout(self):
         self.bottom_layout = QHBoxLayout()
-        self.status_label = label('导入字幕后可编辑', 'caption')
+        self.status_label = label('', 'caption')
         self.progress_bar = ProgressBar(self)
         self.progress_bar.setMinimumWidth(120)
         self.progress_bar.hide()
