@@ -125,7 +125,7 @@ def test_all_business_data_is_user_scoped(accounts, tmp_path, service):
 
 def test_versions_keep_latest_twenty_and_skip_unchanged(accounts, tmp_path):
     _, a, _ = accounts
-    p = a.ensure_project(tmp_path / "s.srt")
+    p = a.ensure_project(tmp_path / "s.mp4")
     for n in range(25):
         a.save_draft(p, segment(str(n)))
     a.save_draft(p, segment("24"))
@@ -140,7 +140,8 @@ def test_operation_status_files_and_durable_events(accounts, tmp_path):
     db, a, _ = accounts
     source, output = tmp_path / "a.mp4", tmp_path / "a.srt"
     output.write_text("test")
-    p = a.register_task("task", "transcribe", source)
+    p = a.ensure_project(source)
+    a.register_task("task", "transcribe", source, project_id=p)
     a.operation_started("task", "transcribe")
     assert a.project(p)["tasks"][0]["status"] == "running"
     entry = {
@@ -164,6 +165,9 @@ def test_operation_status_files_and_durable_events(accounts, tmp_path):
 def test_backup_is_account_only_and_restore_remaps_ownership(accounts, tmp_path):
     _, a, b = accounts
     p = a.ensure_project(tmp_path / "video.mp4")
+    processed = tmp_path / "video_完成.mp4"
+    processed.write_bytes(b"processed")
+    a.add_output_video(p, processed)
     a.register_task("t1", "subtitle", tmp_path / "video.mp4", {"api_key": "private"}, p)
     a.save_draft(p, segment())
     a.record_event(
@@ -184,6 +188,7 @@ def test_backup_is_account_only_and_restore_remaps_ownership(accounts, tmp_path)
     new_p = b.projects()[0]["id"]
     assert new_p != p
     assert b.versions(new_p)
+    assert b.project(new_p)["output_videos"][0]["path"] == str(processed)
     assert len(b.events()) == 1
     assert b.preferences()["Theme"]["Mode"] == "Dark"
     assert a.project(p)["name"] == "video"
@@ -206,13 +211,21 @@ def test_corrupt_backup_rolls_back_all_changes(accounts, tmp_path):
 
 def test_delete_cascades_owned_data_preserves_disk_and_other_users(accounts, tmp_path):
     _, a, b = accounts
-    path = tmp_path / "keep.srt"
-    path.write_text("subtitle")
+    path = tmp_path / "keep.mp4"
+    path.write_bytes(b"video")
     pa, pb = a.ensure_project(path), b.ensure_project(path)
-    a.add_file(pa, path, "input")
     a.save_draft(pa, segment())
+    a.add_output_video(pa, tmp_path / "keep_完成.mp4")
     a.register_task("t", "subtitle", path, project_id=pa)
-    a.record_event({"task_id": "t", "stage": "subtitle", "kind": "operation", "operation_id": "op"})
+    a.record_event(
+        {
+            "task_id": "t",
+            "stage": "subtitle",
+            "kind": "operation",
+            "operation_id": "op",
+            "outcome": "success",
+        }
+    )
     a.delete_project(pa)
     assert a.projects() == a.events() == []
     assert b.project(pb)
@@ -288,7 +301,7 @@ def test_repeated_restore_does_not_duplicate_records(accounts, tmp_path, foreign
 @pytest.mark.parametrize("value", [float("nan"), float("inf"), -1])
 def test_invalid_subtitle_time_is_rejected(accounts, tmp_path, value):
     _, a, _ = accounts
-    project = a.ensure_project(tmp_path / "sub.srt")
+    project = a.ensure_project(tmp_path / "sub.mp4")
     data = segment()
     data["1"]["start_time"] = value
     with pytest.raises(DataError):
@@ -314,14 +327,107 @@ def test_windows_credentials_are_encrypted_and_profile_scoped(tmp_path, monkeypa
     assert serializer.deserialize(encrypted) == ""
 
 
-def test_output_count_excludes_inputs_and_drafts_and_counts_paths_once(accounts, tmp_path):
+def test_processed_video_count_is_separate_from_subtitle_files(accounts, tmp_path):
     _, a, _ = accounts
-    p = a.ensure_project(tmp_path / "source.srt")
-    a.add_file(p, tmp_path / "source.srt", "input")
+    p = a.ensure_project(tmp_path / "source.mp4")
     a.add_file(p, tmp_path / "draft.srt", "draft")
     a.add_file(p, tmp_path / "result.srt", "subtitle")
     a.add_file(p, tmp_path / "result.srt", "export")
-    assert a.projects()[0]["output_count"] == 1
+    rendered = tmp_path / "source_完成.mp4"
+    assert a.add_output_video(p, rendered) is True
+    assert a.add_output_video(p, rendered) is True
+    project = a.projects()[0]
+    assert project["processed_count"] == 1
+    assert a.project(p)["output_videos"][0]["path"] == str(rendered)
+
+
+def test_project_requires_video_and_reports_duplicate(accounts, tmp_path):
+    _, a, _ = accounts
+    with pytest.raises(DataError, match="视频"):
+        a.create_project(tmp_path / "subtitle.srt")
+    video = tmp_path / "original.mp4"
+    first = a.create_project(video)
+    second = a.create_project(video)
+    assert first["created"] is True
+    assert second == {"id": first["id"], "created": False}
+
+
+def test_processed_videos_accept_only_video_and_never_replace_source(accounts, tmp_path):
+    _, a, _ = accounts
+    source = tmp_path / "source.mp4"
+    p = a.ensure_project(source)
+    with pytest.raises(DataError, match="视频"):
+        a.add_output_video(p, tmp_path / "subtitle.ass")
+    assert a.add_output_video(p, source) is False
+    assert a.project(p)["output_videos"] == []
+
+
+def test_tasks_without_an_existing_video_project_are_not_auto_created(accounts, tmp_path):
+    _, a, _ = accounts
+    assert a.register_task("loose-video", "transcribe", tmp_path / "loose.mp4") is None
+    assert a.register_task("loose-sub", "subtitle", tmp_path / "loose.srt") is None
+    assert a.projects() == []
+
+
+def test_legacy_non_video_projects_are_hidden(accounts, tmp_path, service):
+    _, a, _ = accounts
+    with service[0].connect() as db:
+        db.execute(
+            "INSERT INTO projects VALUES(?,?,?,?,?,?,?)",
+            (
+                "legacy-project-0000000000000000",
+                a.user_id,
+                "旧字幕项目",
+                str(tmp_path / "legacy.srt"),
+                str(tmp_path / "legacy.srt"),
+                "2026-01-01 00:00:00",
+                "2026-01-01 00:00:00",
+            ),
+        )
+    assert a.projects() == []
+
+
+def test_schema_v3_backfills_existing_processed_videos(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "upgrade.sqlite3"
+    db = Database(path)
+    uid = db.register("upgrade-user", "password-1", "password-1")["user_id"]
+    project_id = "1" * 32
+    source = str(tmp_path / "source.mp4")
+    processed = str(tmp_path / "source_完成.mp4")
+    with db.connect() as conn:
+        conn.execute("DELETE FROM project_output_videos")
+        conn.execute(
+            "INSERT INTO projects VALUES(?,?,?,?,?,?,?)",
+            (
+                project_id,
+                uid,
+                "旧视频项目",
+                source,
+                source,
+                "2026-01-01 00:00:00",
+                "2026-01-01 00:00:00",
+            ),
+        )
+        conn.execute(
+            "INSERT INTO files VALUES(?,?,?,?,?,?)",
+            (
+                "2" * 32,
+                uid,
+                project_id,
+                processed,
+                "synthesis",
+                "2026-01-02 00:00:00",
+            ),
+        )
+    with sqlite3.connect(path) as conn:
+        conn.execute("PRAGMA user_version=2")
+
+    upgraded = Database(path)
+    with upgraded.connect() as conn:
+        rows = conn.execute("SELECT path FROM project_output_videos").fetchall()
+    assert [row[0] for row in rows] == [processed]
 
 
 def test_service_owns_credentials_and_revokes_sessions(service):
@@ -373,7 +479,7 @@ def test_no_offline_login_and_restart(tmp_path):
     http, _, api = start_service(path)
     try:
         user = api.register("alice", "password-A", "password-A")
-        project = user.ensure_project("a.srt")
+        project = user.ensure_project("a.mp4")
         user.save_draft(project, segment())
         user.save_preferences({"Theme": {"Mode": "Dark"}})
         user.logout()

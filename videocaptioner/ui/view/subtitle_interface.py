@@ -492,8 +492,10 @@ class SubtitleInterface(QWidget):
         self._project_id = None
         if user and source:
             path = str(Path(source).resolve())
-            self._project_id = user.resolve_project(path)
-            user.add_file(self._project_id, source, "input")
+            project_id = user.resolve_project(path)
+            if project_id:
+                self._project_id = project_id
+                user.add_file(project_id, source, "input")
 
     def _schedule_draft(self, *args):
         if self._project_id:

@@ -24,7 +24,8 @@ from qframelesswindow import FramelessMainWindow, StandardTitleBar
 from videocaptioner.config import APP_DISPLAY_NAME
 from videocaptioner.core.constant import INFOBAR_DURATION_FOREVER
 from videocaptioner.core.data.session import current_user
-from videocaptioner.ui.common.branding import application_icon, render_logo_pixmap as _render_logo_pixmap
+from videocaptioner.ui.common.branding import application_icon
+from videocaptioner.ui.common.branding import render_logo_pixmap as _render_logo_pixmap
 from videocaptioner.ui.common.studio_theme import (
     GlassBackdrop,
     GlassPanel,

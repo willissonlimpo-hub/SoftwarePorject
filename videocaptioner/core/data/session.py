@@ -44,9 +44,10 @@ def register_task(task, stage):
     try:
         parameters = dataclasses.asdict(task) if dataclasses.is_dataclass(task) else {}
         project_id = _current.register_task(task.task_id, stage, source, parameters)
-        subtitle = getattr(task, "subtitle_path", None)
-        if subtitle:
-            _current.add_file(project_id, subtitle, "input")
+        if project_id:
+            subtitle = getattr(task, "subtitle_path", None)
+            if subtitle:
+                _current.add_file(project_id, subtitle, "input")
     except Exception:
         logging.getLogger(__name__).exception("任务信息写入数据库失败")
 

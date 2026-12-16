@@ -6,9 +6,10 @@ from pathlib import Path
 
 from PIL import ImageFilter
 from PyQt5.QtCore import QRectF, QSize, Qt, QThread, QTimer, QUrl, pyqtSignal
-from PyQt5.QtGui import QColor, QDesktopServices, QPainter
+from PyQt5.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPixmap
 from PyQt5.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QDialog,
     QFileDialog,
     QHBoxLayout,
@@ -34,10 +35,24 @@ from qfluentwidgets import (
     isDarkTheme,
 )
 
+from videocaptioner.config import RESOURCE_PATH
 from videocaptioner.core.data.common import DataError
 from videocaptioner.core.data.session import current_user
-from videocaptioner.ui.common.atrium_material import backdrop_image, continuous_rect, to_pillow, to_qimage
+from videocaptioner.core.utils.video_files import (
+    validate_video_file,
+    video_file_dialog_filter,
+)
+from videocaptioner.ui.common.atrium_material import (
+    backdrop_image,
+    continuous_rect,
+    to_pillow,
+    to_qimage,
+)
 from videocaptioner.ui.common.branding import application_icon, render_logo_pixmap
+from videocaptioner.ui.common.project_covers import (
+    cached_project_cover,
+    project_cover_path,
+)
 from videocaptioner.ui.common.studio_theme import (
     GlassBackdrop,
     GlassPanel,
@@ -48,6 +63,7 @@ from videocaptioner.ui.common.studio_theme import (
     shell_styles,
     studio_icon,
 )
+from videocaptioner.ui.thread.project_thumbnail_thread import ProjectThumbnailWorker
 
 
 class Worker(QThread):
@@ -99,6 +115,14 @@ def confirm(parent, title, text):
     dialog.yesButton.setText("确定")
     dialog.cancelButton.setText("取消")
     return bool(dialog.exec())
+
+
+def warn(parent, title, text):
+    dialog = MessageBox(title, text, parent)
+    polish_dialog(dialog)
+    dialog.yesButton.setText("知道了")
+    dialog.cancelButton.hide()
+    dialog.exec()
 
 
 def page_layout(page):
@@ -392,11 +416,13 @@ class ProjectsInterface(QWidget):
         super().__init__(parent)
         self.setObjectName("projectsInterface")
         self.rows = []
+        self._cover_workers = []
+        self._cover_refresh_pending = False
         self.main_layout = page_layout(self)
         tools = QHBoxLayout()
         tools.setSpacing(12)
         self.search = LineEdit(self)
-        self.search.setPlaceholderText("搜索项目或文件路径")
+        self.search.setPlaceholderText("搜索项目名或原视频路径")
         self.search_timer = QTimer(self)
         self.search_timer.setSingleShot(True)
         self.search_timer.setInterval(300)
@@ -409,26 +435,25 @@ class ProjectsInterface(QWidget):
             tools.addWidget(button)
         self.main_layout.addLayout(tools)
         self.table = TableWidget(self)
-        self.table.setColumnCount(5)
+        self.table.setColumnCount(6)
         self.table.setHorizontalHeaderLabels(
-            ["项目", "最近状态", "输出文件", "字幕版本", "更新时间"]
+            ["封面", "项目", "原视频", "完成视频", "最近状态", "更新时间"]
         )
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.setWordWrap(False)
+        self.table.setIconSize(QSize(112, 63))
         self.table.verticalHeader().hide()
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        for column in range(1, 5):
+        self.table.verticalHeader().setDefaultSectionSize(76)
+        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Fixed)
+        self.table.setColumnWidth(0, 132)
+        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
+        for column in range(2, 6):
             self.table.horizontalHeader().setSectionResizeMode(column, QHeaderView.ResizeToContents)
-        self.table.itemSelectionChanged.connect(self.show_files)
-        self.table.doubleClicked.connect(self.open_project)
+        self.table.itemSelectionChanged.connect(self.show_details)
+        self.table.doubleClicked.connect(self.open_source_folder)
         self.main_layout.addWidget(self.table, 3)
-        self.files = ComboBox(self)
-        self.files.setMinimumWidth(200)
-        self.files.currentIndexChanged.connect(
-            lambda *_: self.files.setToolTip(self.files.currentData() or "")
-        )
         actions = QHBoxLayout()
         actions.setSpacing(12)
         self.project_buttons = []
@@ -445,16 +470,45 @@ class ProjectsInterface(QWidget):
             self.project_buttons.append(button)
         actions.addStretch()
         self.main_layout.addLayout(actions)
-        output = QHBoxLayout()
-        output.setSpacing(12)
-        output.addWidget(self.files, 1)
-        for text, callback in [("打开文件", self.open_file), ("打开目录", self.open_folder)]:
-            button = PushButton(text, self)
-            button.clicked.connect(callback)
-            output.addWidget(button)
-        self.main_layout.addLayout(output)
-        self.empty = label("暂无项目", "muted")
+        details = GlassPanel(self)
+        details_layout = QVBoxLayout(details)
+        details_layout.setContentsMargins(16, 12, 16, 12)
+        details_layout.setSpacing(10)
+        original_row = QHBoxLayout()
+        original_row.setSpacing(10)
+        original_row.addWidget(label("原视频", "caption"))
+        self.source_file = LineEdit(details)
+        self.source_file.setReadOnly(True)
+        self.source_file.setPlaceholderText("未选择项目")
+        self.source_file.setAccessibleName("原视频路径")
+        original_row.addWidget(self.source_file, 1)
+        self.open_source_button = PushButton(FluentIcon.PLAY, "打开视频", details)
+        self.open_source_folder_button = PushButton(FluentIcon.FOLDER, "打开目录", details)
+        self.open_source_button.clicked.connect(self.open_source_video)
+        self.open_source_folder_button.clicked.connect(self.open_source_folder)
+        original_row.addWidget(self.open_source_button)
+        original_row.addWidget(self.open_source_folder_button)
+        details_layout.addLayout(original_row)
+        output_row = QHBoxLayout()
+        output_row.setSpacing(10)
+        output_row.addWidget(label("处理完成的视频", "caption"))
+        self.outputs = ComboBox(details)
+        self.outputs.setMinimumWidth(220)
+        self.outputs.currentIndexChanged.connect(self._output_selection_changed)
+        output_row.addWidget(self.outputs, 1)
+        self.open_output_button = PushButton(FluentIcon.PLAY, "打开完成视频", details)
+        self.open_output_folder_button = PushButton(FluentIcon.FOLDER, "打开目录", details)
+        self.open_output_button.clicked.connect(self.open_output_video)
+        self.open_output_folder_button.clicked.connect(self.open_output_folder)
+        output_row.addWidget(self.open_output_button)
+        output_row.addWidget(self.open_output_folder_button)
+        details_layout.addLayout(output_row)
+        self.main_layout.addWidget(details)
+        self.empty = label("暂无视频项目", "muted")
         self.main_layout.addWidget(self.empty)
+        about_to_quit = getattr(QApplication.instance(), "aboutToQuit", None)
+        if about_to_quit is not None:
+            about_to_quit.connect(self._stop_cover_workers)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -467,62 +521,192 @@ class ProjectsInterface(QWidget):
     @handle_service_errors
     def refresh(self, *args):
         selected = self.selected()
+        requested_id = next(
+            (arg for arg in args if isinstance(arg, str)),
+            None,
+        )
         self.rows = current_user().projects(self.search.text())
+        user_id = current_user().user_id
+        cover_jobs = []
+        fallback_icon = QIcon(self._cover_pixmap(None))
         self.table.blockSignals(True)
         self.table.setRowCount(len(self.rows))
         for row, project in enumerate(self.rows):
+            source_path = project["source_path"]
+            cover = cached_project_cover(user_id, project["id"], source_path)
+            cover_item = TableWidgetItem("")
+            cover_item.setTextAlignment(Qt.AlignCenter)
+            cover_item.setToolTip(source_path)
+            if cover is not None:
+                cover_item.setIcon(QIcon(self._cover_pixmap(cover)))
+            else:
+                cover_item.setIcon(fallback_icon)
+                if Path(source_path).is_file():
+                    cover_jobs.append((project["id"], source_path))
+            self.table.setItem(row, 0, cover_item)
+            processed_count = project["processed_count"]
             values = [
                 project["name"],
+                Path(source_path).name,
+                f"{processed_count} 个" if processed_count else "暂无",
                 STATUS.get(project["status"], "未开始"),
-                project["output_count"],
-                project["version_count"],
                 project["updated_at"],
             ]
             for col, value in enumerate(values):
                 item = TableWidgetItem(str(value))
-                item.setToolTip(project["source_path"] if col == 0 else str(value))
-                self.table.setItem(row, col, item)
-            if selected and project["id"] == selected["id"]:
+                item.setToolTip(source_path if col == 0 else str(value))
+                self.table.setItem(row, col + 1, item)
+            target_id = requested_id or (selected["id"] if selected else None)
+            if target_id and project["id"] == target_id:
                 self.table.selectRow(row)
         self.table.blockSignals(False)
         if self.rows and self.table.currentRow() < 0:
             self.table.selectRow(0)
         self.empty.setVisible(not self.rows)
-        self.show_files()
+        self.show_details()
+        self._start_cover_worker(cover_jobs)
 
     @handle_service_errors
-    def show_files(self):
-        self.files.clear()
+    def show_details(self):
         selected = self.selected()
         for button in self.project_buttons:
             button.setEnabled(selected is not None)
+        self.source_file.setText(selected["source_path"] if selected else "")
+        self.source_file.setCursorPosition(0)
+        self.source_file.setToolTip(selected["source_path"] if selected else "")
+        self.open_source_button.setEnabled(selected is not None)
+        self.open_source_folder_button.setEnabled(selected is not None)
+        self.outputs.blockSignals(True)
+        self.outputs.clear()
         if selected:
-            for file in current_user().project(selected["id"])["files"]:
-                exists = Path(file["path"]).is_file()
-                text = f"{KINDS.get(file['kind'], file['kind'])} · {Path(file['path']).name}" + (
+            for video in current_user().project(selected["id"]).get("output_videos", []):
+                path = video["path"]
+                exists = Path(path).is_file()
+                text = Path(path).name + (
                     "" if exists else "（文件已移动）"
                 )
-                self.files.addItem(text, userData=file["path"])
-        if not self.files.count():
-            self.files.addItem("暂无关联文件", userData=None)
+                self.outputs.addItem(text, userData=path)
+        if not self.outputs.count():
+            self.outputs.addItem("暂无处理完成的视频", userData=None)
+        self.outputs.blockSignals(False)
+        self._output_selection_changed()
+
+    def _output_selection_changed(self, *args):
+        enabled = self.outputs.currentData() is not None
+        self.open_output_button.setEnabled(enabled)
+        self.open_output_folder_button.setEnabled(enabled)
+        self.outputs.setToolTip(self.outputs.currentData() or "")
+
+    def _cover_pixmap(self, path):
+        pixmap = QPixmap(str(path)) if path is not None else QPixmap()
+        if pixmap.isNull():
+            pixmap = QPixmap(str(RESOURCE_PATH / "assets" / "default_thumbnail.jpg"))
+        if pixmap.isNull():
+            return QPixmap(112, 63)
+        scaled = pixmap.scaled(
+            112,
+            63,
+            Qt.KeepAspectRatioByExpanding,
+            Qt.SmoothTransformation,
+        )
+        x = max(0, (scaled.width() - 112) // 2)
+        y = max(0, (scaled.height() - 63) // 2)
+        return scaled.copy(x, y, 112, 63)
+
+    def _cover_ready(self, project_id, cover_path):
+        for row, project in enumerate(self.rows):
+            if project["id"] != project_id:
+                continue
+            item = self.table.item(row, 0)
+            if item is not None:
+                item.setIcon(QIcon(self._cover_pixmap(cover_path)))
+            return
+
+    def _start_cover_worker(self, jobs):
+        if not jobs:
+            return
+        if any(worker.isRunning() for worker in self._cover_workers):
+            self._cover_refresh_pending = True
+            return
+        user = current_user()
+        if not user:
+            return
+        worker = ProjectThumbnailWorker(jobs, user.user_id, self)
+        worker.coverReady.connect(self._cover_ready)
+        worker.finished.connect(lambda: self._cover_worker_finished(worker))
+        self._cover_workers.append(worker)
+        worker.start()
+
+    def _cover_worker_finished(self, worker):
+        if worker in self._cover_workers:
+            self._cover_workers.remove(worker)
+        worker.deleteLater()
+        if self._cover_refresh_pending:
+            self._cover_refresh_pending = False
+            self.refresh()
+
+    def _stop_cover_workers(self):
+        workers = list(self._cover_workers)
+        for worker in workers:
+            worker.cancel()
+        for worker in workers:
+            worker.wait(5000)
 
     @handle_service_errors
     def create_project(self):
         path, _ = QFileDialog.getOpenFileName(
             self,
-            "选择媒体或字幕文件",
+            "导入视频创建项目",
             "",
-            "媒体与字幕 (*.mp4 *.mkv *.mov *.avi *.mp3 *.wav *.m4a *.srt *.ass *.vtt);;所有文件 (*)",
+            video_file_dialog_filter(),
         )
-        if path:
-            user = current_user()
-            project = user.ensure_project(path)
-            user.add_file(project, path, "input")
-            self.refresh()
+        if not path:
+            return
+        error = validate_video_file(path)
+        if error:
+            warn(self, "无法创建项目", error)
+            return
+        result = current_user().create_project(path)
+        self.refresh(result["id"])
+        if not result["created"]:
+            warn(
+                self,
+                "项目已存在",
+                "该视频已经创建过项目，已为你选中原来的项目。",
+            )
 
     def open_project(self, *args):
         if self.selected():
             self.openRequested.emit(self.selected()["id"])
+
+    def open_source_video(self, *args):
+        selected = self.selected()
+        if selected:
+            self._open_path(selected["source_path"], folder=False)
+
+    def open_source_folder(self, *args):
+        selected = self.selected()
+        if selected:
+            self._open_path(selected["source_path"], folder=True)
+
+    def open_output_video(self, *args):
+        path = self.outputs.currentData()
+        if path:
+            self._open_path(path, folder=False)
+
+    def open_output_folder(self, *args):
+        path = self.outputs.currentData()
+        if path:
+            self._open_path(path, folder=True)
+
+    def _open_path(self, path, folder=False):
+        target = Path(path)
+        if folder:
+            target = target.parent
+        if not target.exists():
+            notify(self, "文件或目录不存在，可能已经被移动。", True)
+        elif not QDesktopServices.openUrl(QUrl.fromLocalFile(str(target))):
+            notify(self, "系统未能打开该文件或目录。", True)
 
     @handle_service_errors
     def task_details(self):
@@ -581,12 +765,14 @@ class ProjectsInterface(QWidget):
         if selected and confirm(
             self,
             "删除项目",
-            "删除本项目的任务、字幕版本和运行记录。磁盘上的原始文件与导出文件会保留。",
+            "删除项目记录、完成视频索引、任务、字幕版本和运行记录。磁盘上的原视频、完成视频与字幕文件会保留。",
         ):
             if self.window().has_active_tasks():
                 notify(self, "请等待处理任务完成后再删除项目。", True)
                 return
-            current_user().delete_project(selected["id"])
+            user = current_user()
+            user.delete_project(selected["id"])
+            project_cover_path(user.user_id, selected["id"]).unlink(missing_ok=True)
             self.window().forget_project(selected["id"])
             self.refresh()
 
@@ -614,22 +800,6 @@ class ProjectsInterface(QWidget):
                 self.selected()["id"], json.loads(versions[options.index(choice)]["data"])
             )
             self.openRequested.emit(self.selected()["id"])
-
-    def open_file(self):
-        self._open(False)
-
-    def open_folder(self):
-        self._open(True)
-
-    def _open(self, folder):
-        path = self.files.currentData()
-        if not path:
-            return
-        path = Path(path).parent if folder else Path(path)
-        if not path.exists():
-            notify(self, "文件或目录不存在，可能已经被移动。", True)
-        elif not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
-            notify(self, "系统未能打开该文件。", True)
 
 
 class AccountInterface(QWidget):

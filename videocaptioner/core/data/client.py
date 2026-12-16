@@ -121,6 +121,9 @@ class Account:
     def projects(self, search=""):
         return self._call("projects", search)
 
+    def create_project(self, source, name=None):
+        return self._call("create_project", str(Path(source).expanduser().resolve()), name)
+
     def project(self, project_id):
         return self._call("project", project_id)
 
@@ -137,8 +140,13 @@ class Account:
         self._call("delete_project", project_id)
 
     def add_file(self, project_id, path, kind):
-        if path:
+        if project_id and path:
             self._call("add_file", project_id, str(Path(path).resolve()), kind)
+
+    def add_output_video(self, project_id, path):
+        return self._call(
+            "add_output_video", project_id, str(Path(path).expanduser().resolve())
+        )
 
     def register_task(self, task_key, stage, source, parameters=None, project_id=None):
         return self._call(

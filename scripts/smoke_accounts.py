@@ -125,9 +125,11 @@ assert CredentialSerializer().deserialize(serialized) == "test-secret-do-not-sto
 print("ENCRYPTED_SETTINGS_OK", flush=True)
 source = data / "原始字幕.srt"
 source.write_text("1\n00:00:00,000 --> 00:00:01,000\n原始字幕\n\n", encoding="utf-8")
+video_source = data / "示例视频.mp4"
+video_source.write_bytes(b"smoke-test-video-placeholder")
 editor = window.homeInterface.subtitle_optimization_interface
-editor.load_subtitle_file(str(source))
-project_id = editor._project_id
+project_id = login.user.create_project(str(video_source))["id"]
+editor.load_project(login.user.project(project_id), [], [str(source)])
 editor.model._data["1"]["original_subtitle"] = "编辑并自动保存"
 editor.model.layoutChanged.emit()
 QTest.qWait(900)

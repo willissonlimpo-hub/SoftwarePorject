@@ -62,6 +62,9 @@ hiddenimports = [
     "PIL.ImageFont",
     "fontTools",
     "fontTools.ttLib",
+    "server",
+    "server.api",
+    "server.store",
 ]
 hiddenimports += collect_submodules("qfluentwidgets")
 

@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from videocaptioner.core.data.common import DataError, SessionExpired, clean_settings
+from videocaptioner.core.utils.video_files import is_video_file_path
 
 
 def digest(value):
@@ -43,7 +44,7 @@ class Database:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.connect() as db:
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version > 2:
+            if version > 3:
                 raise DataError("数据由更新版本的软件创建，请升级软件后重试。")
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS users (
@@ -97,11 +98,39 @@ class Database:
                     kind TEXT NOT NULL, task_key TEXT NOT NULL, occurred_at TEXT NOT NULL,
                     data TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS project_output_videos (
+                    id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+                    path TEXT NOT NULL, created_at TEXT NOT NULL,
+                    UNIQUE(user_id, project_id, path)
+                );
                 CREATE INDEX IF NOT EXISTS events_user_time ON events(user_id, occurred_at);
                 CREATE INDEX IF NOT EXISTS projects_user_time ON projects(user_id, updated_at);
                 CREATE INDEX IF NOT EXISTS versions_project ON subtitle_versions(user_id, project_id);
+                CREATE INDEX IF NOT EXISTS output_videos_project ON project_output_videos(user_id, project_id);
             """)
-            db.execute("PRAGMA user_version=2")
+            if version < 3:
+                rows = db.execute(
+                    """SELECT f.user_id,f.project_id,f.path,f.created_at,p.source_path
+                    FROM files f JOIN projects p ON p.id=f.project_id AND p.user_id=f.user_id
+                    WHERE f.kind IN ('synthesis','processed','processed_video')"""
+                ).fetchall()
+                for row in rows:
+                    if source_key(row["path"]) == source_key(row["source_path"]):
+                        continue
+                    if not is_video_file_path(row["path"]):
+                        continue
+                    db.execute(
+                        "INSERT OR IGNORE INTO project_output_videos VALUES(?,?,?,?,?)",
+                        (
+                            uuid.uuid4().hex,
+                            row["user_id"],
+                            row["project_id"],
+                            row["path"],
+                            row["created_at"],
+                        ),
+                    )
+            db.execute("PRAGMA user_version=3")
 
     @contextmanager
     def connect(self):
@@ -300,36 +329,45 @@ class UserData:
             raise DataError("项目不存在或不属于当前用户。")
         return row
 
-    def ensure_project(self, source, name=None):
+    def create_project(self, source, name=None):
         if (
             not isinstance(source, str)
             or not source
             or (name is not None and not isinstance(name, str))
         ):
             raise DataError("项目路径或名称无效。")
+        if not is_video_file_path(source):
+            raise DataError("项目只能导入视频文件。")
         key = source_key(source)
         with self.database.connect() as db:
+            row = db.execute(
+                "SELECT id FROM projects WHERE user_id=? AND source_key=?", (self.user_id, key)
+            ).fetchone()
+            if row:
+                return {"id": row[0], "created": False}
+            project_id = uuid.uuid4().hex
+            project_name = (name or "").strip() or ntpath.splitext(ntpath.basename(source))[0]
             db.execute(
-                "INSERT OR IGNORE INTO projects VALUES(?,?,?,?,?,?,?)",
+                "INSERT INTO projects VALUES(?,?,?,?,?,?,?)",
                 (
-                    uuid.uuid4().hex,
+                    project_id,
                     self.user_id,
-                    name or ntpath.splitext(ntpath.basename(source))[0],
+                    project_name,
                     source,
                     key,
                     now(),
                     now(),
                 ),
             )
-            row = db.execute(
-                "SELECT id FROM projects WHERE user_id=? AND source_key=?", (self.user_id, key)
-            ).fetchone()
-            return row[0]
+            return {"id": project_id, "created": True}
+
+    def ensure_project(self, source, name=None):
+        return self.create_project(source, name)["id"]
 
     def project(self, project_id):
         with self.database.connect() as db:
             result = dict(self._owned(db, project_id))
-            for table in ("files", "tasks"):
+            for table in ("files", "tasks", "project_output_videos"):
                 result[table] = [
                     dict(r)
                     for r in db.execute(
@@ -337,6 +375,7 @@ class UserData:
                         (self.user_id, project_id),
                     )
                 ]
+            result["output_videos"] = result.pop("project_output_videos")
             return result
 
     def projects(self, search=""):
@@ -344,13 +383,13 @@ class UserData:
             rows = db.execute(
                 """SELECT p.*,
                 (SELECT status FROM tasks t WHERE t.project_id=p.id AND t.user_id=p.user_id ORDER BY updated_at DESC,rowid DESC LIMIT 1) AS status,
-                (SELECT COUNT(DISTINCT f.path) FROM files f WHERE f.project_id=p.id AND f.user_id=p.user_id AND f.kind NOT IN ('input','draft')) AS output_count,
+                (SELECT COUNT(*) FROM project_output_videos o WHERE o.project_id=p.id AND o.user_id=p.user_id) AS processed_count,
                 (SELECT COUNT(*) FROM subtitle_versions v WHERE v.project_id=p.id AND v.user_id=p.user_id) AS version_count
                 FROM projects p WHERE p.user_id=? AND (instr(lower(p.name),lower(?))>0 OR instr(lower(p.source_path),lower(?))>0)
                 ORDER BY p.updated_at DESC,p.rowid DESC""",
                 (self.user_id, search, search),
             )
-            return [dict(r) for r in rows]
+            return [dict(r) for r in rows if is_video_file_path(r["source_path"])]
 
     def rename_project(self, project_id, name):
         if not 1 <= len(name.strip()) <= 100:
@@ -381,6 +420,24 @@ class UserData:
                 (now(), project_id, self.user_id),
             )
 
+    def add_output_video(self, project_id, path):
+        if not isinstance(path, str) or not path or not is_video_file_path(path):
+            raise DataError("完成记录只能保存视频文件。")
+        with self.database.connect() as db:
+            project = self._owned(db, project_id)
+            if source_key(path) == source_key(project["source_path"]):
+                return False
+            db.execute(
+                """INSERT INTO project_output_videos VALUES(?,?,?,?,?)
+                ON CONFLICT(user_id,project_id,path) DO UPDATE SET created_at=excluded.created_at""",
+                (uuid.uuid4().hex, self.user_id, project_id, str(path), now()),
+            )
+            db.execute(
+                "UPDATE projects SET updated_at=? WHERE id=? AND user_id=?",
+                (now(), project_id, self.user_id),
+            )
+        return True
+
     def resolve_project(self, source, task_key=None):
         with self.database.connect() as db:
             if task_key:
@@ -390,14 +447,25 @@ class UserData:
                 ).fetchone()
                 if task:
                     return task[0]
-            known = db.execute(
-                "SELECT project_id FROM files WHERE user_id=? AND path=? ORDER BY rowid DESC LIMIT 1",
-                (self.user_id, str(source)),
+            source = str(source)
+            project = db.execute(
+                "SELECT id FROM projects WHERE user_id=? AND source_key=?",
+                (self.user_id, source_key(source)),
             ).fetchone()
-        return known[0] if known else self.ensure_project(source)
+            if project:
+                return project[0]
+            known = db.execute(
+                """SELECT p.id
+                FROM files f JOIN projects p ON p.id=f.project_id AND p.user_id=f.user_id
+                WHERE f.user_id=? AND f.path=? ORDER BY f.rowid DESC LIMIT 1""",
+                (self.user_id, source),
+            ).fetchone()
+        return known[0] if known else None
 
     def register_task(self, task_key, stage, source, parameters=None, project_id=None):
         project_id = project_id or self.resolve_project(source, task_key)
+        if not project_id:
+            return None
         with self.database.connect() as db:
             self._owned(db, project_id)
             db.execute(
@@ -470,7 +538,11 @@ class UserData:
                 )
         if project_id and entry.get("kind") == "operation":
             for path in outputs or []:
-                self.add_file(project_id, path, stage)
+                if entry.get("outcome") == "success" and stage == "synthesis":
+                    if is_video_file_path(path):
+                        self.add_output_video(project_id, path)
+                else:
+                    self.add_file(project_id, path, stage)
 
     def events(self):
         with self.database.connect() as db:
@@ -553,11 +625,18 @@ class UserData:
             ).fetchone()
             payload = {
                 "format": "zhimu-user-data",
-                "version": 1,
+                "version": 2,
                 "exported_at": now(),
                 "preferences": json.loads(row[0]) if row else {},
             }
-            for table in ("projects", "tasks", "files", "subtitle_versions", "events"):
+            for table in (
+                "projects",
+                "tasks",
+                "files",
+                "subtitle_versions",
+                "events",
+                "project_output_videos",
+            ):
                 payload[table] = [
                     dict(r)
                     for r in db.execute(
@@ -571,11 +650,14 @@ class UserData:
             if (
                 not isinstance(payload, dict)
                 or payload.get("format") != "zhimu-user-data"
-                or payload.get("version") != 1
+                or payload.get("version") not in (1, 2)
             ):
                 raise DataError("请选择智幕导出的用户数据备份。")
             tables = ("projects", "tasks", "files", "subtitle_versions", "events")
             if any(not isinstance(payload.get(t), list) for t in tables):
+                raise DataError("备份内容不完整。")
+            output_videos = payload.get("project_output_videos", [])
+            if not isinstance(output_videos, list):
                 raise DataError("备份内容不完整。")
             if not isinstance(payload.get("preferences", {}), dict):
                 raise DataError("偏好设置格式不正确。")
@@ -603,9 +685,10 @@ class UserData:
                                 now(),
                             ),
                         )
-                for table in tables[1:]:
+                for table in (*tables[1:], "project_output_videos"):
                     columns = [r[1] for r in db.execute(f"PRAGMA table_info({table})")]
-                    for record in payload[table]:
+                    records = output_videos if table == "project_output_videos" else payload[table]
+                    for record in records:
                         record = dict(record)
                         record["id"] = (
                             record["id"]
@@ -625,6 +708,9 @@ class UserData:
                                 record["status"] = "interrupted"
                         if table == "subtitle_versions":
                             self.validate_subtitles(json.loads(record["data"]))
+                        if table == "project_output_videos":
+                            if not is_video_file_path(record["path"]):
+                                raise DataError("备份中的完成视频格式不正确。")
                         if table == "events":
                             data = json.loads(record["data"])
                             if not isinstance(data, dict):
