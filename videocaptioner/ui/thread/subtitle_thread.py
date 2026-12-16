@@ -74,6 +74,8 @@ class SubtitleThread(QThread):
     def __init__(self, task: SubtitleTask, initial_data: Optional[dict] = None):
         super().__init__()
         self.task: SubtitleTask = task
+        from videocaptioner.core.data.session import register_task
+        register_task(task, "subtitle")
         self.initial_data = initial_data
         self.subtitle_length = 0
         self.finished_subtitle_length = 0
@@ -114,121 +116,125 @@ class SubtitleThread(QThread):
             stage="subtitle",
         )
 
-        try:
-            logger.info(f"\n{self.task.subtitle_config.print_config()}")
+        with measure_operation("subtitle", task_id=self.task.task_id,
+                               file_name=task_file.name, output_path=self.task.output_path,
+                               token_applicable=False) as operation:
+            try:
+                logger.info(f"\n{self.task.subtitle_config.print_config()}")
 
-            # 字幕文件路径检查、对断句字幕路径进行定义
-            subtitle_path = self.task.subtitle_path
-            assert subtitle_path is not None, self.tr("字幕文件路径为空")
+                # 字幕文件路径检查、对断句字幕路径进行定义
+                subtitle_path = self.task.subtitle_path
+                assert subtitle_path is not None, self.tr("字幕文件路径为空")
 
-            subtitle_config = self.task.subtitle_config
-            assert subtitle_config is not None, self.tr("字幕配置为空")
+                subtitle_config = self.task.subtitle_config
+                assert subtitle_config is not None, self.tr("字幕配置为空")
 
-            Path(self.task.output_path).parent.mkdir(parents=True, exist_ok=True)
-            initial_data = self.input_data if self.input_data is not None else self.initial_data
-            asr_data = (ASRData.from_json(initial_data) if initial_data is not None
-                        else ASRData.from_subtitle_file(subtitle_path))
+                Path(self.task.output_path).parent.mkdir(parents=True, exist_ok=True)
+                initial_data = self.input_data if self.input_data is not None else self.initial_data
+                asr_data = (ASRData.from_json(initial_data) if initial_data is not None
+                            else ASRData.from_subtitle_file(subtitle_path))
 
-            # 1. 分割成字词级时间戳（对于非断句字幕且开启分割选项）
-            if subtitle_config.need_split and not asr_data.is_word_timestamp():
-                asr_data.split_to_word_segments()
-                self.update_all.emit(asr_data.to_json())
-
-            # 验证 LLM 配置
-            if self.need_llm(subtitle_config, asr_data):
-                self.progress.emit(2, self.tr("开始验证 LLM 配置..."))
-                with measure_operation("connection"):
-                    subtitle_config = self._setup_llm_config()
-
-            # 2. 重新断句（对于字词级字幕）
-            if asr_data.is_word_timestamp():
-                with measure_operation("split"):
-                    self.progress.emit(5, self.tr("字幕断句..."))
-                    logger.info("正在字幕断句...")
-                    splitter = SubtitleSplitter(
-                        thread_num=subtitle_config.thread_num,
-                        model=subtitle_config.llm_model,
-                        max_word_count_cjk=subtitle_config.max_word_count_cjk,
-                        max_word_count_english=subtitle_config.max_word_count_english,
-                    )
-                    asr_data = splitter.split_subtitle(asr_data)
+                # 1. 分割成字词级时间戳（对于非断句字幕且开启分割选项）
+                if subtitle_config.need_split and not asr_data.is_word_timestamp():
+                    asr_data.split_to_word_segments()
                     self.update_all.emit(asr_data.to_json())
 
-            # 3. 优化字幕
-            context_info = f'The subtitles below are from a file named "{task_file}". Use this context to improve accuracy if needed.\n'
-            custom_prompt = context_info + (subtitle_config.custom_prompt_text or "") + "\n"
-            self.subtitle_length = len(asr_data.segments)
+                # 验证 LLM 配置
+                if self.need_llm(subtitle_config, asr_data):
+                    self.progress.emit(2, self.tr("开始验证 LLM 配置..."))
+                    with measure_operation("connection"):
+                        subtitle_config = self._setup_llm_config()
 
-            if subtitle_config.need_optimize:
-                with measure_operation("optimize"):
-                    self.progress.emit(0, self.tr("优化字幕..."))
-                    logger.info("正在优化字幕...")
-                    self.finished_subtitle_length = 0
-                    if not subtitle_config.llm_model:
-                        raise Exception(self.tr("LLM 模型未配置"))
-                    optimizer = SubtitleOptimizer(
-                        thread_num=subtitle_config.thread_num,
-                        batch_num=subtitle_config.batch_size,
-                        model=subtitle_config.llm_model,
-                        custom_prompt=custom_prompt or "",
-                        update_callback=self.callback,
-                    )
-                    asr_data = optimizer.optimize_subtitle(asr_data)
-                    asr_data.remove_punctuation()
-                    self.update_all.emit(asr_data.to_json())
+                # 2. 重新断句（对于字词级字幕）
+                if asr_data.is_word_timestamp():
+                    with measure_operation("split"):
+                        self.progress.emit(5, self.tr("字幕断句..."))
+                        logger.info("正在字幕断句...")
+                        splitter = SubtitleSplitter(
+                            thread_num=subtitle_config.thread_num,
+                            model=subtitle_config.llm_model,
+                            max_word_count_cjk=subtitle_config.max_word_count_cjk,
+                            max_word_count_english=subtitle_config.max_word_count_english,
+                        )
+                        asr_data = splitter.split_subtitle(asr_data)
+                        self.update_all.emit(asr_data.to_json())
 
-            # 4. 翻译字幕
-            if subtitle_config.need_translate:
-                with measure_operation("translate", token_applicable=subtitle_config.translator_service == TranslatorServiceEnum.OPENAI):
-                    self.progress.emit(0, self.tr("翻译字幕..."))
-                    logger.info("正在翻译字幕...")
-                    self.finished_subtitle_length = 0
+                # 3. 优化字幕
+                context_info = f'The subtitles below are from a file named "{task_file}". Use this context to improve accuracy if needed.\n'
+                custom_prompt = context_info + (subtitle_config.custom_prompt_text or "") + "\n"
+                self.subtitle_length = len(asr_data.segments)
 
-                    if not subtitle_config.target_language:
-                        raise Exception(self.tr("目标语言未配置"))
+                if subtitle_config.need_optimize:
+                    with measure_operation("optimize"):
+                        self.progress.emit(0, self.tr("优化字幕..."))
+                        logger.info("正在优化字幕...")
+                        self.finished_subtitle_length = 0
+                        if not subtitle_config.llm_model:
+                            raise Exception(self.tr("LLM 模型未配置"))
+                        optimizer = SubtitleOptimizer(
+                            thread_num=subtitle_config.thread_num,
+                            batch_num=subtitle_config.batch_size,
+                            model=subtitle_config.llm_model,
+                            custom_prompt=custom_prompt or "",
+                            update_callback=self.callback,
+                        )
+                        asr_data = optimizer.optimize_subtitle(asr_data)
+                        asr_data.remove_punctuation()
+                        self.update_all.emit(asr_data.to_json())
 
-                    translator = create_translator_from_config(
-                        subtitle_config, custom_prompt, self.callback
-                    )
+                # 4. 翻译字幕
+                if subtitle_config.need_translate:
+                    with measure_operation("translate", token_applicable=subtitle_config.translator_service == TranslatorServiceEnum.OPENAI):
+                        self.progress.emit(0, self.tr("翻译字幕..."))
+                        logger.info("正在翻译字幕...")
+                        self.finished_subtitle_length = 0
 
-                    asr_data = translator.translate_subtitle(asr_data)
+                        if not subtitle_config.target_language:
+                            raise Exception(self.tr("目标语言未配置"))
 
-                    missing_count = 0
-                    first_missing_index = None
-                    for index, seg in enumerate(asr_data.segments, start=1):
-                        if seg.text.strip() and not (seg.translated_text or "").strip():
-                            missing_count += 1
-                            if first_missing_index is None:
-                                first_missing_index = index
-                    if missing_count:
-                        raise RuntimeError(
-                            self.tr(
-                                "翻译失败：{0} 条字幕未获取到译文（从第 {1} 条开始）"
-                            ).format(missing_count, first_missing_index)
+                        translator = create_translator_from_config(
+                            subtitle_config, custom_prompt, self.callback
                         )
 
-                    # 移除末尾标点符号
-                    asr_data.remove_punctuation()
-                    self.update_all.emit(asr_data.to_json())
+                        asr_data = translator.translate_subtitle(asr_data)
 
-            # 5. 保存字幕
-            asr_data.save(
-                save_path=self.task.output_path or "",
-                ass_style=subtitle_config.subtitle_style or "",
-                layout=subtitle_config.subtitle_layout or SubtitleLayoutEnum.ONLY_TRANSLATE,
-            )
-            logger.info(f"字幕保存到 {self.task.output_path}")
+                        missing_count = 0
+                        first_missing_index = None
+                        for index, seg in enumerate(asr_data.segments, start=1):
+                            if seg.text.strip() and not (seg.translated_text or "").strip():
+                                missing_count += 1
+                                if first_missing_index is None:
+                                    first_missing_index = index
+                        if missing_count:
+                            raise RuntimeError(
+                                self.tr(
+                                    "翻译失败：{0} 条字幕未获取到译文（从第 {1} 条开始）"
+                                ).format(missing_count, first_missing_index)
+                            )
 
-            self.progress.emit(100, self.tr("优化完成"))
-            logger.info("优化完成")
-            self.finished.emit(self.task.video_path, self.task.output_path)
+                        # 移除末尾标点符号
+                        asr_data.remove_punctuation()
+                        self.update_all.emit(asr_data.to_json())
 
-        except Exception as e:
-            logger.exception(f"字幕处理失败: {str(e)}")
-            self.error.emit(str(e))
-            self.progress.emit(100, self.tr("字幕处理失败"))
-        finally:
-            clear_task_context()
+                # 5. 保存字幕
+                asr_data.save(
+                    save_path=self.task.output_path or "",
+                    ass_style=subtitle_config.subtitle_style or "",
+                    layout=subtitle_config.subtitle_layout or SubtitleLayoutEnum.ONLY_TRANSLATE,
+                )
+                logger.info(f"字幕保存到 {self.task.output_path}")
+
+                self.progress.emit(100, self.tr("优化完成"))
+                logger.info("优化完成")
+                self.finished.emit(self.task.video_path, self.task.output_path)
+
+            except Exception as e:
+                operation["error"] = str(e)
+                logger.exception(f"字幕处理失败: {str(e)}")
+                self.error.emit(str(e))
+                self.progress.emit(100, self.tr("字幕处理失败"))
+            finally:
+                clear_task_context()
 
     def need_llm(self, subtitle_config: SubtitleConfig, asr_data: ASRData):
         return (

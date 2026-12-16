@@ -80,7 +80,7 @@ exclude = [
 ]
 
 [tool.hatch.build.targets.wheel]
-packages = ["videocaptioner"]
+packages = ["videocaptioner", "server"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "resource/assets" = "videocaptioner/resources/assets"

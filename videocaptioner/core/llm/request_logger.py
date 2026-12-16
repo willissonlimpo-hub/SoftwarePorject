@@ -27,6 +27,10 @@ def _rotate_if_needed():
 
 
 def _write_log(entry: Dict[str, Any]) -> None:
+    from videocaptioner.core.data.session import current_user, record_event
+    if current_user():
+        record_event(entry)
+        return
     try:
         with _log_lock:
             LLM_LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -81,6 +85,14 @@ def measure_operation(stage, task_id=None, file_name=None, **details):
     token = _current_context.set(ctx)
     entry = {"kind": "operation", "time": datetime.now().isoformat(timespec="seconds"),
              **_identity(ctx), "outcome": "success", **details}
+    from videocaptioner.core.data.session import current_user
+    user = current_user()
+    if user:
+        try:
+            user.operation_started(ctx.task_id, stage)
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception("任务状态更新失败")
     started = time.perf_counter()
     try:
         yield entry

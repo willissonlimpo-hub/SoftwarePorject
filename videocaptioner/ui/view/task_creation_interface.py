@@ -120,7 +120,7 @@ class TaskCreationInterface(QWidget):
         card_layout.addLayout(heading)
         self.search_input = LineEdit(self)
         self.search_input.setAccessibleName('文件路径或在线视频链接')
-        self.search_input.setPlaceholderText('拖入音视频，或粘贴文件路径 / 视频链接')
+        self.search_input.setPlaceholderText('文件路径或视频链接')
         self.search_input.setToolTip('支持本地音视频和在线视频链接')
         self.search_input.setFixedHeight(40)
         self.search_input.setClearButtonEnabled(True)

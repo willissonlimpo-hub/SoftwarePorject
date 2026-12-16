@@ -1,7 +1,5 @@
 from typing import Any, Callable, List, Optional, Union
 
-from openai import OpenAI
-
 from videocaptioner.core.llm.client import normalize_base_url
 
 from ..utils.logger import setup_logger
@@ -52,6 +50,8 @@ class WhisperAPI(BaseASR):
         self.language = language
         self.prompt = prompt
         self.need_word_time_stamp = need_word_time_stamp
+
+        from openai import OpenAI
 
         self.client = OpenAI(base_url=self.base_url, api_key=self.api_key)
 
