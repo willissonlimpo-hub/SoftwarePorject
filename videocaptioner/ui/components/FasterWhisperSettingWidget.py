@@ -43,7 +43,6 @@ from videocaptioner.ui.common.studio_theme import polish_dialog
 from videocaptioner.ui.components.LineEditSettingCard import LineEditSettingCard
 from videocaptioner.ui.components.SpinBoxSettingCard import DoubleSpinBoxSettingCard
 from videocaptioner.ui.thread.file_download_thread import FileDownloadThread
-from videocaptioner.ui.thread.modelscope_download_thread import ModelscopeDownloadThread
 
 # 在文件开头添加常量定义
 FASTER_WHISPER_PROGRAMS = [
@@ -526,6 +525,8 @@ class FasterWhisperDownloadDialog(MessageBoxBase):
             download_btn.setEnabled(False)
 
         # 创建并启动下载线程，保存到类属性
+        from videocaptioner.ui.thread.modelscope_download_thread import ModelscopeDownloadThread
+
         self.model_download_thread = ModelscopeDownloadThread(
             model["modelScopeLink"], os.path.join(MODEL_PATH, model["value"])
         )

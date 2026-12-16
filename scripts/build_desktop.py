@@ -70,24 +70,37 @@ def clean() -> None:
 
 
 def prepare_ffmpeg() -> None:
-    """Download the current platform's static ffmpeg/ffprobe into runtime resources."""
+    """Resolve ffmpeg/ffprobe into the desktop runtime resource directory."""
+    runtime_bin = RUNTIME_DIR / "resource" / "bin"
+    runtime_bin.mkdir(parents=True, exist_ok=True)
+
+    sources: dict[str, Path] = {}
     try:
         from static_ffmpeg.run import (
             get_or_fetch_platform_executables_else_raise,
             get_platform_key,
         )
     except ImportError as exc:
-        raise RuntimeError(
-            "static-ffmpeg is required for desktop builds. "
-            "Run with: uv run --with pyinstaller --with static-ffmpeg python scripts/build_desktop.py"
-        ) from exc
+        # Release builds normally use static-ffmpeg, while development
+        # machines can reuse an already installed FFmpeg without network.
+        for name in ("ffmpeg", "ffprobe"):
+            location = shutil.which(name)
+            if not location:
+                raise RuntimeError(
+                    f"static-ffmpeg is not installed and {name} was not found on PATH. "
+                    "Install static-ffmpeg or FFmpeg before building."
+                ) from exc
+            sources[name] = Path(location)
+    else:
+        cache_dir = BUILD_DIR / "static-ffmpeg" / get_platform_key()
+        ffmpeg, ffprobe = get_or_fetch_platform_executables_else_raise(
+            download_dir=str(cache_dir)
+        )
+        sources = {"ffmpeg": Path(ffmpeg), "ffprobe": Path(ffprobe)}
 
-    runtime_bin = RUNTIME_DIR / "resource" / "bin"
-    runtime_bin.mkdir(parents=True, exist_ok=True)
-    cache_dir = BUILD_DIR / "static-ffmpeg" / get_platform_key()
-    ffmpeg, ffprobe = get_or_fetch_platform_executables_else_raise(download_dir=str(cache_dir))
-    for src in [Path(ffmpeg), Path(ffprobe)]:
-        dst = runtime_bin / src.name
+    for name, src in sources.items():
+        filename = f"{name}.exe" if platform.system() == "Windows" else name
+        dst = runtime_bin / filename
         if dst.exists():
             dst.chmod(dst.stat().st_mode | stat.S_IWUSR)
         shutil.copy2(src, dst)
@@ -95,6 +108,53 @@ def prepare_ffmpeg() -> None:
             mode = dst.stat().st_mode
             dst.chmod(mode | stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         print(f"Bundled {dst.relative_to(ROOT)}")
+
+
+
+def prepare_vlc(source: str | None = None) -> None:
+    """Ship the native Windows player together with its plugins and licenses."""
+    if platform.system() != "Windows":
+        return
+    configured = source or os.environ.get("VIDEOCAPTIONER_VLC_DIR")
+    candidates = [Path(configured)] if configured else []
+    candidates.append(ROOT / "resource" / "bin" / "vlc")
+    for variable in ("ProgramFiles", "ProgramFiles(x86)"):
+        if os.environ.get(variable):
+            candidates.append(Path(os.environ[variable]) / "VideoLAN" / "VLC")
+    for candidate in candidates:
+        if all((candidate / name).exists() for name in ("libvlc.dll", "libvlccore.dll", "plugins")):
+            target = RUNTIME_DIR / "resource" / "bin" / "vlc"
+            shutil.copytree(candidate, target, dirs_exist_ok=True)
+            print(f"Bundled VLC runtime from {candidate}")
+            return
+    raise RuntimeError(
+        "A 64-bit VLC runtime is required for Windows video preview. "
+        "Install VLC or pass --vlc-dir PATH (libvlc.dll, libvlccore.dll and plugins)."
+    )
+
+
+def prepare_application_icon() -> None:
+    """Use the current vector app mark for the Windows executable icon."""
+    if platform.system() != "Windows":
+        return
+    from PIL import Image
+    from PyQt5.QtCore import QRectF, Qt
+    from PyQt5.QtGui import QImage, QPainter
+    from PyQt5.QtSvg import QSvgRenderer
+
+    renderer = QSvgRenderer(str(ROOT / "resource" / "assets" / "logo.svg"))
+    if not renderer.isValid():
+        raise RuntimeError("The application SVG icon is invalid")
+    image = QImage(256, 256, QImage.Format_ARGB32)
+    image.fill(Qt.transparent)
+    painter = QPainter(image)
+    renderer.render(painter, QRectF(0, 0, 256, 256))
+    painter.end()
+    RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
+    png = RUNTIME_DIR / "app-icon.png"
+    image.save(str(png))
+    with Image.open(png) as icon:
+        icon.save(RUNTIME_DIR / "app-icon.ico", sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
 
 
 def build_pyinstaller() -> None:
@@ -144,6 +204,7 @@ def verify_bundle() -> None:
     data_root = bundle / "_internal"
     required = [
         data_root / "resource" / "assets" / "logo.png",
+        data_root / "resource" / "assets" / "logo.svg",
         data_root / "resource" / "fonts" / "NotoSansSC-Regular.ttf",
         data_root / "resource" / "gui_fonts" / "HarmonyOS_Sans_SC" / "HarmonyOS_Sans_SC_Regular.ttf",
         data_root / "resource" / "gui_fonts" / "HarmonyOS_Sans_SC" / "HarmonyOS_Sans_SC_Medium.ttf",
@@ -153,6 +214,13 @@ def verify_bundle() -> None:
         data_root / "resource" / "bin" / ("ffmpeg.exe" if platform.system() == "Windows" else "ffmpeg"),
         data_root / "resource" / "bin" / ("ffprobe.exe" if platform.system() == "Windows" else "ffprobe"),
     ]
+    if platform.system() == "Windows":
+        required.extend([
+            bundle / "VideoCaptioner-CLI.exe",
+            data_root / "resource" / "bin" / "vlc" / "libvlc.dll",
+            data_root / "resource" / "bin" / "vlc" / "libvlccore.dll",
+            data_root / "resource" / "bin" / "vlc" / "plugins",
+        ])
     missing = [str(path.relative_to(ROOT)) for path in required if not path.exists()]
     if missing:
         raise RuntimeError("Missing bundled resources:\n  - " + "\n  - ".join(missing))
@@ -170,6 +238,7 @@ def archive(version: str) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--vlc-dir", help="Windows VLC runtime directory to bundle")
     parser.add_argument("--clean", action="store_true", help="Remove build/dist/artifacts first")
     parser.add_argument("--no-archive", action="store_true", help="Build and verify without creating zip archives")
     args = parser.parse_args()
@@ -179,6 +248,8 @@ def main() -> int:
         clean()
     ensure_version_file(version)
     prepare_ffmpeg()
+    prepare_vlc(args.vlc_dir)
+    prepare_application_icon()
     build_pyinstaller()
     verify_bundle()
     if not args.no_archive:

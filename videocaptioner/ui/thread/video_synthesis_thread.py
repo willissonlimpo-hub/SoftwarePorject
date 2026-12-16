@@ -25,6 +25,8 @@ class VideoSynthesisThread(QThread):
     ):
         super().__init__()
         self.task = task
+        from videocaptioner.core.data.session import register_task
+        register_task(task, "synthesis")
         self.overwrite_existing = overwrite_existing
         logger.debug(f"初始化 VideoSynthesisThread，任务: {self.task}")
 

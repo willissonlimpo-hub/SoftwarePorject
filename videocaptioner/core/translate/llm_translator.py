@@ -4,7 +4,6 @@ import json
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import json_repair
-import openai
 
 from videocaptioner.core.llm import call_llm
 from videocaptioner.core.prompts import get_prompt
@@ -63,6 +62,8 @@ class LLMTranslator(BaseTranslator):
                 target_language=self.target_language,
                 custom_prompt=self.custom_prompt,
             )
+
+        import openai
 
         try:
             # 使用agent loop进行翻译，自动验证和修正

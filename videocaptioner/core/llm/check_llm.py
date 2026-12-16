@@ -2,8 +2,6 @@
 
 from typing import Literal, Optional
 
-import openai
-
 from videocaptioner.core.llm.client import normalize_base_url
 from videocaptioner.core.llm.request_logger import create_logging_http_client
 
@@ -23,6 +21,8 @@ def check_llm_connection(
     返回:
         (是否成功, Error output或AI助手的回复)
     """
+    import openai
+
     try:
         # 创建OpenAI客户端并发送请求到API
         base_url = normalize_base_url(base_url)
@@ -64,6 +64,8 @@ def get_available_models(base_url: str, api_key: str) -> list[str]:
     返回:
         模型ID列表，按优先级排序
     """
+    import openai
+
     try:
         base_url = normalize_base_url(base_url)
         # 创建OpenAI客户端并获取模型列表
