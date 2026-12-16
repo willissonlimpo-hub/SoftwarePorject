@@ -17,7 +17,7 @@ echo ==================================
 echo.
 
 :: Check if running from project directory (current dir)
-if exist "pyproject.toml" if exist "pyproject.toml" if exist "videocaptioner" (
+if exist "pyproject.toml" if exist "videocaptioner" (
     set "INSTALL_DIR=!CD!"
     echo [INFO] Running from project directory: !INSTALL_DIR!
     goto :after_detect
@@ -35,9 +35,11 @@ if exist "%PARENT_DIR%\pyproject.toml" (
 
 :after_detect
 
-:: Install git if needed
-call :install_git
-if !errorlevel! neq 0 exit /b 1
+:: A downloaded source tree does not need Git to launch.
+if not exist "%INSTALL_DIR%\pyproject.toml" (
+    call :install_git
+    if !errorlevel! neq 0 exit /b 1
+)
 
 :: Install uv if needed
 call :install_uv
@@ -157,7 +159,7 @@ exit /b 0
 
 :install_dependencies
 echo [INFO] Installing dependencies with uv...
-uv sync
+uv sync --frozen
 if !errorlevel! neq 0 (
     echo [ERROR] Failed to install dependencies
     pause
@@ -170,10 +172,11 @@ exit /b 0
 echo.
 echo [INFO] Starting 智幕...
 echo.
-uv run videocaptioner
+if not defined UV_PROJECT_ENVIRONMENT set "UV_PROJECT_ENVIRONMENT=.venv"
+start "" "%UV_PROJECT_ENVIRONMENT%\Scripts\pythonw.exe" -m videocaptioner.ui.main
 if !errorlevel! neq 0 (
     echo.
-    echo Application exited with error.
+    echo Failed to start the application.
     pause
 )
 exit /b 0

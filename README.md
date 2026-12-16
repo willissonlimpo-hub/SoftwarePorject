@@ -20,10 +20,12 @@
 
 ## 从源码运行
 
-需要 Git、uv，以及用于音视频处理的 FFmpeg。项目支持 Python 3.10–3.12，建议使用 Python 3.12。
+**Windows 快速体验**：解压本分支的完整源码，双击 `scripts/run.bat`。首次运行需要联网安装依赖，完成后会打开登录窗口。选择“创建账户”即可使用，不需要另外部署服务器。
+
+手动运行需要 Git、uv，以及用于音视频处理的 FFmpeg。项目支持 Python 3.10–3.12，建议使用 Python 3.12。
 
 ```powershell
-git clone --branch coursework https://github.com/willissonlimpo-hub/SoftwarePorject.git
+git clone --branch feat/user-data-management-20261216 https://github.com/willissonlimpo-hub/SoftwarePorject.git
 cd SoftwarePorject
 uv sync --frozen --python 3.12
 uv run --frozen videocaptioner-gui
