@@ -6,6 +6,13 @@ import sys
 
 
 def main():
+    from contextlib import ExitStack
+
+    with ExitStack() as resources:
+        _run(resources)
+
+
+def _run(resources):
     import traceback
 
     # Windows GUI executables have no console streams; dependency initializers
@@ -66,14 +73,15 @@ def main():
 
     from PyQt5.QtWidgets import QMessageBox
 
-    from videocaptioner.core.data.client import AccountAPI
     from videocaptioner.core.data.common import DataError
+    from videocaptioner.core.data.desktop import desktop_account_service
     from videocaptioner.core.data.session import activate, deactivate
     from videocaptioner.ui.view.account_interface import LoginDialog
 
     login = None
     try:
-        login = LoginDialog(AccountAPI())
+        api = resources.enter_context(desktop_account_service())
+        login = LoginDialog(api)
         if not login.exec_():
             if login.user:
                 login.user.logout()

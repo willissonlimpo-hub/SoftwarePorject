@@ -20,10 +20,12 @@
 
 ## 从源码运行
 
-需要 Git、uv，以及用于音视频处理的 FFmpeg。项目支持 Python 3.10–3.12，建议使用 Python 3.12。
+**Windows 快速体验**：解压本分支的完整源码，双击 `scripts/run.bat`。首次运行需要联网安装依赖，完成后会打开登录窗口。选择“创建账户”即可使用，不需要另外部署服务器。
+
+手动运行需要 Git、uv，以及用于音视频处理的 FFmpeg。项目支持 Python 3.10–3.12，建议使用 Python 3.12。
 
 ```powershell
-git clone --branch coursework https://github.com/willissonlimpo-hub/SoftwarePorject.git
+git clone --branch feat/user-data-management-20261216 https://github.com/willissonlimpo-hub/SoftwarePorject.git
 cd SoftwarePorject
 uv sync --frozen --python 3.12
 uv run --frozen videocaptioner-gui
@@ -45,7 +47,9 @@ uv run --frozen videocaptioner-gui
 
 ## 账户与个人项目
 
-桌面端需要连接独立账户服务。首次运行时，在仓库根目录执行 `python -m pip install -r server/requirements.txt`，然后执行 `python -m server`。保持服务运行，在另一个已安装桌面依赖的终端执行 `python -m videocaptioner.ui.main`。默认连接 `http://127.0.0.1:8765`，跨设备使用时将 `ZHIMU_SERVER` 指向部署好的 HTTPS 地址。
+桌面端默认自动启动独立的本机账户服务，关闭时自动停止。每台电脑分别注册，账户和项目不跨设备同步。数据库保存在当前系统用户的 `~/.zhimu-server/accounts.sqlite3`，已有本机账户可继续使用。
+
+如果已部署共享服务，启动前将 `ZHIMU_SERVER` 指向该服务的 HTTPS 地址。此时不会启动本机服务，连接失败也不会切换数据库。
 
 注册后请保存一次性恢复码。“我的项目”可以查看任务、打开输入输出文件和恢复字幕版本。“账户与数据”可以管理个人资料、修改密码、导入导出备份及退出登录。服务器保存账户、项目、草稿、设置和运行记录。原始媒体与导出文件保留在用户设备上。
 

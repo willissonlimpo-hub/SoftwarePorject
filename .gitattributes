@@ -1,0 +1,2 @@
+# Keep CRLF in source downloads as well as Git checkouts for Windows cmd.exe.
+scripts/run.bat -text whitespace=cr-at-eol
