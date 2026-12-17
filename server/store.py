@@ -340,6 +340,9 @@ class UserData:
             raise DataError("项目只能导入视频文件。")
         key = source_key(source)
         with self.database.connect() as db:
+            # Serialize duplicate checks so simultaneous tasks for the same
+            # video all resolve to one project instead of racing on INSERT.
+            db.execute("BEGIN IMMEDIATE")
             row = db.execute(
                 "SELECT id FROM projects WHERE user_id=? AND source_key=?", (self.user_id, key)
             ).fetchone()
@@ -464,6 +467,14 @@ class UserData:
 
     def register_task(self, task_key, stage, source, parameters=None, project_id=None):
         project_id = project_id or self.resolve_project(source, task_key)
+        source = str(source)
+        # The subtitle workbench uses real media workers for transcription,
+        # editing and export. A video task is therefore also the point at
+        # which its project becomes active. Later stages reuse this project
+        # through task_key/source_key, and successful output paths are added
+        # by record_event below.
+        if not project_id and is_video_file_path(source):
+            project_id = self.ensure_project(source)
         if not project_id:
             return None
         with self.database.connect() as db:

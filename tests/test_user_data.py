@@ -362,11 +362,66 @@ def test_processed_videos_accept_only_video_and_never_replace_source(accounts, t
     assert a.project(p)["output_videos"] == []
 
 
-def test_tasks_without_an_existing_video_project_are_not_auto_created(accounts, tmp_path):
+def test_video_tasks_auto_create_project_and_bind_generated_subtitles(accounts, tmp_path):
     _, a, _ = accounts
-    assert a.register_task("loose-video", "transcribe", tmp_path / "loose.mp4") is None
+    video = tmp_path / "loose.mp4"
+    transcript = tmp_path / "loose_转录原文.srt"
+    processed = tmp_path / "loose_字幕.ass"
+    transcript.write_text("transcript", encoding="utf-8")
+    processed.write_text("processed", encoding="utf-8")
+
+    project_id = a.register_task("loose-video", "transcribe", video)
+    assert project_id
+    # A later stage or another task for the same video joins this project.
+    assert a.register_task("loose-video", "subtitle", video) == project_id
+    assert a.register_task("second-flow", "transcribe", video) == project_id
+
+    a.record_event(
+        {
+            "kind": "operation",
+            "operation_id": "transcribe-output",
+            "task_id": "loose-video",
+            "stage": "transcribe",
+            "outcome": "success",
+            "output_path": str(transcript),
+        }
+    )
+    a.record_event(
+        {
+            "kind": "operation",
+            "operation_id": "subtitle-output",
+            "task_id": "loose-video",
+            "stage": "subtitle",
+            "outcome": "success",
+            "output_path": str(processed),
+        }
+    )
+
+    projects = a.projects()
+    assert len(projects) == 1
+    project = a.project(project_id)
+    assert project["source_path"] == str(video)
+    files = {(item["path"], item["kind"]) for item in project["files"]}
+    assert (str(video), "input") in files
+    assert (str(transcript), "transcribe") in files
+    assert (str(processed), "subtitle") in files
+
+    # Standalone subtitle files cannot create video projects.
     assert a.register_task("loose-sub", "subtitle", tmp_path / "loose.srt") is None
-    assert a.projects() == []
+    assert len(a.projects()) == 1
+
+    # Concurrent work on different videos stays independent, while work on
+    # the same video cannot race into duplicate projects.
+    parallel_video = tmp_path / "parallel.mp4"
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        ids = list(
+            pool.map(
+                lambda index: a.register_task(f"parallel-{index}", "transcribe", parallel_video),
+                range(6),
+            )
+        )
+    assert len(set(ids)) == 1 and all(ids)
+    assert len(a.projects()) == 2
 
 
 def test_legacy_non_video_projects_are_hidden(accounts, tmp_path, service):
