@@ -39,6 +39,9 @@ docs/.vitepress/dist/
 !/resource/bin/bin_environment.txt
 /AppData/
 /work-dir/
+/work-doc-review/
+/work-ppt-defense/
+/work-ppt-review/
 /*.srt
 /*.mp4
 *.log
